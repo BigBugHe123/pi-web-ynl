@@ -96,10 +96,10 @@ export function McpSignInRow({
 
   if (!server.usesOAuth) {
     // Its own Authorization header, which the Headers row lists, is how it signs in: nothing to add.
-    if (server.authProvider === undefined && server.headerNames.some((header) => header.toLowerCase() === "authorization")) return null;
+    if (server.authProvider == null && server.headerNames.some((header) => header.toLowerCase() === "authorization")) return null;
     return (
       <ConfigDetailGridRow label={t("mcp.detail.signIn")}>
-        {server.authProvider !== undefined
+        {server.authProvider != null
           ? t("mcp.signIn.provider", { provider: revealHiddenCharacters(server.authProvider) })
           : t("mcp.signIn.header")}
       </ConfigDetailGridRow>

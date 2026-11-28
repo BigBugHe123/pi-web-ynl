@@ -370,7 +370,7 @@ export interface McpServerInfo {
   /** An HTTP server without an `Authorization` header or `auth` signs in with OAuth when it answers 401. */
   usesOAuth: boolean;
   /** An HTTP server's `auth.provider`: it sends that pi provider's token (signed in under Settings 鈥?Models) instead of using OAuth. */
-  authProvider?: string;
+  authProvider?: string | null;
   /**
    * Whether `mcp-auth.json` holds an access token for the server (by its name
    * and URL, else the record older versions kept by URL alone, as the SDK

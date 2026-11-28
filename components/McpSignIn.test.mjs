@@ -69,6 +69,7 @@ function buttons(html) {
 
 test("a server with its own Authorization header has no Sign-in row: its Headers row lists the header", () => {
   assert.equal(row({ server: { ...oauth, usesOAuth: false, headerNames: ["Accept", "authorization"] } }), "");
+  assert.equal(row({ server: { ...oauth, usesOAuth: false, headerNames: ["Authorization"], authProvider: null } }), "");
   // One that signs in some other way without OAuth still says how, with nothing to press.
   const html = row({ server: { ...oauth, usesOAuth: false } });
   assert.equal(text(html), "Sign-in Authorization header");
