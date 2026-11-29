@@ -1220,6 +1220,16 @@
   min-width: 96px;
 }
 
+.settings-default-model-select {
+  width: 100%;
+  max-width: 420px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-panel);
+  color: var(--text);
+}
+
 .config-button {
   display: inline-flex;
   align-items: center;
@@ -1721,7 +1731,7 @@
   flex: 1 1 auto;
   display: block;
   width: 100%;
-  min-height: 180px;
+  min-height: 260px;
   resize: vertical;
   padding: 12px;
   border: 1px solid var(--border);
@@ -2222,6 +2232,10 @@
     border-bottom: 0;
   }
 
+  .config-split-view[data-pane="list"] + .prompts-footer {
+    display: none;
+  }
+
   .config-split-view[data-pane="list"] > .config-detail,
   .config-split-view[data-pane="detail"] > .config-sidebar {
     display: none;
@@ -2503,8 +2517,53 @@
   outline: none;
 }
 
-/* macOS draws the native arrow against the border, ignoring the padding: a chevron of
-   our own, in the theme's dim text color, as far from the right edge as the text is from the left. */
+.mcp-manual-editor {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  container-type: inline-size;
+}
+
+.mcp-manual-fields {
+  display: grid;
+  gap: inherit;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.mcp-manual-editor .mcp-add-input {
+  box-sizing: border-box;
+  min-height: 36px;
+}
+
+.mcp-manual-editor select {
+  font-family: inherit;
+}
+
+.mcp-manual-editor .mcp-add-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.mcp-add-input.mcp-stdio-args {
+  height: auto;
+  min-height: 6rem;
+  padding: 8px 10px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.mcp-stdio-args::placeholder {
+  color: var(--text-dim);
+  opacity: 1;
+}
+
+/* Keep the native select arrow away from the right border on macOS. */
 select.mcp-add-input {
   appearance: none;
   padding-right: 30px;
@@ -2514,6 +2573,44 @@ select.mcp-add-input {
   background-size: 5px 5px;
   background-position: right 15px center, right 10px center;
   background-repeat: no-repeat;
+}
+
+.mcp-key-value-editor {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mcp-key-value-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 36px;
+  align-items: center;
+  gap: 8px;
+}
+
+.mcp-key-value-remove {
+  min-height: 36px;
+  font-size: 18px;
+}
+
+.mcp-key-value-add {
+  justify-self: start;
+}
+
+@container (max-width: 340px) {
+  .mcp-key-value-row {
+    grid-template-columns: minmax(0, 1fr) 36px;
+  }
+
+  .mcp-key-value-value {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .mcp-key-value-remove {
+    grid-row: 1;
+    grid-column: 2;
+  }
 }
 
 .mcp-add-toggle {

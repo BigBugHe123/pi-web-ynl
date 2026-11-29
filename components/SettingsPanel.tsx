@@ -18,6 +18,7 @@ import { useEnterSendMode, setEnterSendMode } from "@/hooks/useEnterSendMode";
 import { useFilesPlacement, setFilesPlacement } from "@/hooks/useFilesPlacement";
 import { sendAgentCommand } from "@/lib/agent-client";
 import type { ProjectTrustStatus, ToolSettingsResponse } from "@/lib/api-types";
+import type { ModelsData } from "@/lib/models-cache";
 import { SETTINGS_BUILTIN_TOOLS } from "@/lib/tool-presets";
 import {
   setLastSettingsSection,
@@ -78,6 +79,88 @@ export function SettingsSectionIcon({ section, size = 16, strokeWidth = 1.8 }: {
   if (section === "agents") return <svg {...common} className="settings-section-icon is-agent"><rect x="5" y="7" width="14" height="11" rx="2" /><path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" /></svg>;
   if (section === "mcp") return <svg {...common}><rect x="3" y="3" width="18" height="7" rx="2" /><rect x="3" y="14" width="18" height="7" rx="2" /><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6" /></svg>;
   return <svg {...common}><path d="M9 7V2M15 7V2M6 13V8a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v5a6 6 0 0 1-12 0ZM12 19v3" /></svg>;
+}
+
+function DefaultModelSettings({ cwd }: { cwd: string | null }) {
+  const { t } = useI18n();
+  const [catalog, setCatalog] = useState<Pick<ModelsData, "defaultModel" | "modelList"> | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = new URLSearchParams({ scope: "all" });
+    if (cwd) query.set("cwd", cwd);
+    void (async () => {
+      try {
+        const response = await fetch(`/api/models?${query}`, { signal: controller.signal });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data: ModelsData = await response.json();
+        if (data.modelError) throw new Error(data.modelError);
+        if (!controller.signal.aborted) setCatalog(data);
+      } catch {
+        if (!controller.signal.aborted) setLoadFailed(true);
+      }
+    })();
+    return () => controller.abort();
+  }, [cwd]);
+
+  const saveDefaultModel = async (value: string) => {
+    const model = catalog?.modelList.find((item) => `${item.provider}/${item.id}` === value);
+    if (!catalog || !model || saving) return;
+    const defaultModel = { provider: model.provider, modelId: model.id };
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const response = await fetch("/api/models/default", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...(cwd ? { cwd } : {}), ...defaultModel }),
+      });
+      if (!response.ok) {
+        const body: { error?: string } | null = await response.json().catch(() => null);
+        setSaveError(body?.error ?? "");
+        return;
+      }
+      setCatalog({ ...catalog, defaultModel });
+    } catch {
+      setSaveError("");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const modelOptions = catalog?.modelList ?? [];
+  const current = catalog?.defaultModel;
+  const placeholder = loadFailed ? t("models.defaultModelLoadFailed")
+    : !catalog ? t("i18n.loading")
+      : modelOptions.length === 0 ? t("chat.noModels") : t("models.defaultModelUnset");
+  return (
+    <section className="settings-general-section">
+      <h3 className="settings-general-heading">{t("chat.defaultModel")}</h3>
+      <select
+        className="settings-default-model-select"
+        aria-label={t("chat.defaultModel")}
+        value={current ? `${current.provider}/${current.modelId}` : ""}
+        disabled={saving || modelOptions.length === 0}
+        onChange={(event) => void saveDefaultModel(event.target.value)}
+      >
+        <option value="" disabled>{placeholder}</option>
+        {modelOptions.map((model) => (
+          <option key={`${model.provider}/${model.id}`} value={`${model.provider}/${model.id}`}>
+            {model.providerName} / {model.name || model.id}
+          </option>
+        ))}
+      </select>
+      {saving && <p role="status" className="settings-general-description">{t("models.settingDefaultModel")}</p>}
+      {saveError !== null && (
+        <p role="alert" className="settings-general-description">
+          {t("models.defaultModelFailed")}{saveError && ` · ${saveError}`}
+        </p>
+      )}
+    </section>
+  );
 }
 
 function GeneralSettings({ cwd, sessionId, onSessionReloaded, quoteSelectionEnabled, onQuoteSelectionChange }: Pick<Props, "cwd" | "sessionId" | "onSessionReloaded" | "quoteSelectionEnabled" | "onQuoteSelectionChange">) {
@@ -282,6 +365,8 @@ function GeneralSettings({ cwd, sessionId, onSessionReloaded, quoteSelectionEnab
           })}
         </div>
       </section>
+
+      <DefaultModelSettings key={cwd} cwd={cwd} />
 
       <section className="settings-general-section">
         <h3 className="settings-general-heading">{t("settings.typography")}</h3>
@@ -842,7 +927,7 @@ export function SettingsPanel({
           <ConfigDetailNavigationContext.Provider value={detailNavigation}>
           {sectionHost("general", <GeneralSettings cwd={cwd} sessionId={sessionId} onSessionReloaded={onSessionReloaded} quoteSelectionEnabled={quoteSelectionEnabled} onQuoteSelectionChange={onQuoteSelectionChange} />)}
           {sectionHost("models", <ModelsConfig embedded cwd={cwd} onClose={onClose} />)}
-          {sectionHost("prompts", <PromptFilesConfig cwd={cwd} />)}
+          {sectionHost("prompts", <PromptFilesConfig cwd={cwd} onClose={onClose} />)}
           {/* Visited sections stay mounted, so the ones whose answer depends on trust take the page's
               status and load again in place when trusting from Settings › MCP changes it. */}
           {cwd && sectionHost("skills", <SkillsConfig embedded key={cwd} cwd={cwd} trust={projectTrust} onClose={onClose} />)}

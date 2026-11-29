@@ -744,9 +744,9 @@ export function ConfigDetail({ children, style }: { children: ReactNode; style?:
   );
 }
 
-export function ConfigFooter({ status, children }: { status?: ReactNode; children?: ReactNode }) {
+export function ConfigFooter({ status, children, className }: { status?: ReactNode; children?: ReactNode; className?: string }) {
   return (
-    <footer className="config-footer">
+    <footer className={["config-footer", className].filter(Boolean).join(" ")}>
       <div className="config-footer-status">{status}</div>
       <div className="config-footer-actions">{children}</div>
     </footer>

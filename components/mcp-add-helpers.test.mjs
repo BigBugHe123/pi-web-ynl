@@ -6,11 +6,13 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
 const {
   EMPTY_MCP_ADD_DRAFT,
+  EMPTY_MCP_MANUAL_DRAFT,
   MCP_ADD_EXAMPLES,
   MCP_IMPORT_PROBLEM_KEYS,
   MCP_IMPORT_SOURCE_KEYS,
   mcpAddAnalysis,
   mcpAddDraftWithPaste,
+  mcpAddDraftForAnalysis,
   mcpAddOffersRawPi,
   mcpAddPreview,
   mcpAddProjectMode,
@@ -403,6 +405,30 @@ test("a variable box opens with a name pi accepts: an env value's own, or one ma
   const opened = analyse({ text: JSON.stringify({ mcpServers: { api: { command: "npx", args: ["api"], env: { API_TOKEN: "sk-live-0123456789abcdef0123" } } } }), secretReferences: { "env.API_TOKEN": mcpSuggestedVariableName("env.API_TOKEN", "api") } });
   assert.deepEqual(opened.fieldProblems, {});
   assert.equal(opened.fill.config.env.API_TOKEN, "${API_TOKEN}");
+});
+
+test("manual MCP fields use the import validator without rewriting a paste", () => {
+  const manual = {
+    ...EMPTY_MCP_MANUAL_DRAFT,
+    transport: "stdio",
+    command: "npx",
+    args: "-y\nexample-package\n",
+    env: [{ key: "", value: "" }, { key: "MODE", value: "test" }],
+  };
+  const editing = draft({ manual, name: "manual-server" });
+  const candidate = mcpAddDraftForAnalysis(editing);
+  const body = mcpAddRequest(candidate, mcpAddAnalysis(candidate, overview(), null));
+  assert.equal(body.name, "manual-server");
+  assert.deepEqual(body.entry.args, ["-y", "example-package"]);
+  assert.deepEqual(body.entry.env, { MODE: "test" });
+  assert.equal(editing.text, "");
+  assert.equal(editing.manual.args, "-y\nexample-package\n");
+
+  const importing = { ...editing, text: '{"mcpServers":{"one":{"command":"a"},"two":{"command":"b"}}}', server: 1 };
+  assert.equal(mcpAddDraftForAnalysis(importing), importing);
+  const imported = mcpAddAnalysis(importing, overview(), null);
+  assert.equal(imported.parsed.servers.length, 2);
+  assert.equal(imported.server.name, "two");
 });
 
 test("a paste replaced by another server's drops what was typed for the first; an edit of the same server keeps it", () => {

@@ -28,6 +28,10 @@ import {
   mcpAddOffersRawPi,
   mcpAddProjectBlockText,
   mcpAddRequest,
+  mcpAddDraftForAnalysis,
+  EMPTY_MCP_MANUAL_DRAFT,
+  type McpManualDraft,
+  type McpKeyValueEntry,
   mcpFieldOptionalHeader,
   mcpFieldStoredAs,
   mcpFieldSuggestedVariableName,
@@ -43,6 +47,34 @@ import type { McpActionFailure, McpActionRequest } from "./mcp-config-helpers";
 
 type Translate = ReturnType<typeof useI18n>["t"];
 export type McpAddActionRequest = Extract<McpActionRequest, { action: "add" }>;
+
+function KeyValueEditor({
+  entries,
+  onChange,
+  keyPlaceholder,
+  valuePlaceholder,
+}: {
+  entries: McpKeyValueEntry[];
+  onChange: (entries: McpKeyValueEntry[]) => void;
+  keyPlaceholder: string;
+  valuePlaceholder: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="mcp-key-value-editor">
+      {entries.map((entry, index) => (
+        <div className="mcp-key-value-row" key={index}>
+          <input className="mcp-add-input" aria-label={keyPlaceholder} value={entry.key} placeholder={keyPlaceholder} spellCheck={false} onChange={(event) => onChange(entries.map((item, i) => i === index ? { ...item, key: event.target.value } : item))} />
+          <input className="mcp-add-input mcp-key-value-value" aria-label={valuePlaceholder} value={entry.value} placeholder={valuePlaceholder} spellCheck={false} onChange={(event) => onChange(entries.map((item, i) => i === index ? { ...item, value: event.target.value } : item))} />
+          <ConfigButton type="button" size="small" variant="ghost" className="mcp-key-value-remove" aria-label={t("i18n.remove")} onClick={() => onChange(entries.filter((_, i) => i !== index))}>×</ConfigButton>
+        </div>
+      ))}
+      <ConfigButton type="button" size="small" className="mcp-key-value-add" onClick={() => onChange([...entries, { key: "", value: "" }])}>
+        <span aria-hidden="true">＋</span> {t("mcp.add.button")}
+      </ConfigButton>
+    </div>
+  );
+}
 
 function displayPath(path: string): string {
   return revealHiddenCharacters(shortenPath(path));
@@ -175,9 +207,19 @@ export function McpAddServer({
   const { t } = useI18n();
   const blockId = useId();
   const nameId = useId();
-  const analysis = useMemo(() => mcpAddAnalysis(draft, data, cwd), [draft, data, cwd]);
+  const isManual = draft.text.trim() === "";
+  const analysisDraft = useMemo(() => mcpAddDraftForAnalysis(draft), [draft]);
+  const analysis = useMemo(() => mcpAddAnalysis(analysisDraft, data, cwd), [analysisDraft, data, cwd]);
   const offersRawPi = useMemo(() => mcpAddOffersRawPi(draft.text), [draft.text]);
   const { parsed, server, preview, projectBlock, submitBlock } = analysis;
+  const imported = isManual ? undefined : server?.config;
+  const toRows = (values: Record<string, string> | undefined) =>
+    Object.entries(values ?? {}).map(([key, value]) => ({ key, value }));
+  const manual: McpManualDraft = imported
+    ? "url" in imported
+      ? { ...EMPTY_MCP_MANUAL_DRAFT, transport: "http", url: imported.url, headers: toRows(imported.headers), importedConfig: imported }
+      : { ...EMPTY_MCP_MANUAL_DRAFT, transport: "stdio", command: imported.command, args: (imported.args ?? []).join("\n"), env: toRows(imported.env), importedConfig: imported }
+    : draft.manual ?? EMPTY_MCP_MANUAL_DRAFT;
   // The paste's secrets that can be read from a variable have their own rows below, which say it.
   const allNotes = server ? [...server.notes, ...parsed.notes].filter((note) => (
     note.code !== "literal-secret" || !analysis.pasteSecrets.includes(String(note.params?.field))
@@ -189,19 +231,43 @@ export function McpAddServer({
   const notes = allNotes.filter((note) => !NAME_NOTE_CODES.has(note.code));
   const canSubmit = !busy && !controlsBusy && submitBlock === undefined;
   const submit = () => {
-    if (canSubmit) onSubmit(mcpAddRequest(draft, analysis));
+    if (canSubmit) onSubmit(mcpAddRequest(analysisDraft, analysis));
   };
   const change = (patch: Partial<McpAddDraft>) => onDraftChange({ ...draft, ...patch });
   const targetFile = data.files.find((file) => file.scope === analysis.scope)?.path
     ?? (analysis.scope === "project" && cwd ? `${cwd.replace(/[\\/]+$/, "")}/.pi/mcp.json` : "mcp.json");
   // Why Add waits, under it. Project picked, then blocked (a secret typed since) is said here too:
   // the switch at the top explains only a disabled option, and the way out is often in the fields above Add.
-  const ownBlockLine = submitBlock && (draft.text.trim() !== "" || submitBlock.kind === "mcp-off")
+  const ownBlockLine = submitBlock && (analysisDraft.text.trim() !== "" || submitBlock.kind === "mcp-off")
     ? submitBlockText(submitBlock, t, server?.fields)
     : undefined;
   const trustable = projectBlock?.kind === "project-untrusted" && projectBlock.trustable && onTrustProject;
   // The preview leaves out what is not set: no working directory, no env or header names.
   const names = preview ? (preview.transport === "http" ? preview.headerNames : preview.envNames) : [];
+  const changeManual = (patch: Partial<McpManualDraft>) => {
+    if (imported) {
+      onDraftChange({
+        ...mcpAddDraftWithPaste(draft, { text: "", rawPi: false }),
+        name: analysis.name,
+        scope: analysis.scope,
+        manual: { ...manual, ...patch },
+      });
+      return;
+    }
+    const next = { ...draft, manual: { ...manual, ...patch } };
+    const nextAnalysisDraft = mcpAddDraftForAnalysis(next);
+    if (nextAnalysisDraft.text === analysisDraft.text) {
+      onDraftChange(next);
+      return;
+    }
+    const updated = mcpAddDraftWithPaste(analysisDraft, { text: nextAnalysisDraft.text });
+    onDraftChange({
+      ...next,
+      values: updated.values,
+      references: updated.references,
+      secretReferences: updated.secretReferences,
+    });
+  };
 
   return (
     <ConfigAddSourcePanel
@@ -251,7 +317,90 @@ export function McpAddServer({
         </label>
       )}
 
-      {!parsed.ok && draft.text.trim() !== "" && <McpImportNotes notes={parsed.notes} />}
+      {!parsed.ok && analysisDraft.text.trim() !== "" && <McpImportNotes notes={parsed.notes} />}
+
+      {(isManual || imported) && (
+        <div className="mcp-manual-editor">
+          <fieldset className="mcp-manual-fields" disabled={Boolean(imported && (server?.fields.length || Object.keys(draft.secretReferences).length))}>
+          <ConfigField label={t("mcp.detail.transport")}>
+            <select
+              className="mcp-add-input"
+              aria-label={t("mcp.detail.transport")}
+              value={manual.transport}
+              onChange={(event) => changeManual({ transport: event.target.value === "http" ? "http" : "stdio" })}
+            >
+              <option value="http">{t("mcp.transport.http")}</option>
+              <option value="stdio">{t("mcp.transport.stdio")}</option>
+            </select>
+          </ConfigField>
+          {isManual && <ConfigField label={t("config.name")}>
+            <input
+              id={nameId}
+              className="mcp-add-input"
+              aria-label={t("config.name")}
+              value={draft.name ?? ""}
+              placeholder="my-server"
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              onChange={(event) => change({ name: event.target.value })}
+            />
+          </ConfigField>}
+          {manual.transport === "http" ? (
+            <>
+              <ConfigField label={t("mcp.detail.url")}>
+                <input
+                  className="mcp-add-input"
+                  aria-label={t("mcp.detail.url")}
+                  value={manual.url}
+                  placeholder="https://example.com/mcp"
+                  onChange={(event) => changeManual({ url: event.target.value })}
+                />
+              </ConfigField>
+              <ConfigField label={t("mcp.detail.headers")}>
+                <KeyValueEditor
+                  entries={manual.headers}
+                  onChange={(headers) => changeManual({ headers })}
+                  keyPlaceholder={t("mcp.add.headerName")}
+                  valuePlaceholder={t("mcp.add.headerValue")}
+                />
+              </ConfigField>
+            </>
+          ) : (
+            <>
+              <ConfigField label={t("mcp.detail.command")}>
+                <input
+                  className="mcp-add-input"
+                  aria-label={t("mcp.detail.command")}
+                  value={manual.command}
+                  placeholder="npx"
+                  onChange={(event) => changeManual({ command: event.target.value })}
+                />
+              </ConfigField>
+              <ConfigField label={t("mcp.detail.args")}>
+                <textarea
+                  className="mcp-add-input mcp-stdio-args"
+                  aria-label={t("mcp.detail.args")}
+                  rows={3}
+                  value={manual.args}
+                  onChange={(event) => changeManual({ args: event.target.value })}
+                  placeholder={["-y", "@modelcontextprotocol/server-filesystem", "/path/to/folder"].join("\n")}
+                  spellCheck={false}
+                />
+              </ConfigField>
+              <ConfigField label={t("mcp.detail.env")}>
+                <KeyValueEditor
+                  entries={manual.env}
+                  onChange={(env) => changeManual({ env })}
+                  keyPlaceholder={t("mcp.add.envName")}
+                  valuePlaceholder={t("mcp.add.envValue")}
+                />
+              </ConfigField>
+            </>
+          )}
+          </fieldset>
+        </div>
+      )}
 
       {parsed.ok && parsed.servers.length > 1 && (
         <ConfigField label={t("mcp.add.serverLabel")}>
@@ -272,7 +421,7 @@ export function McpAddServer({
       {/* What the server is called comes first: it is its key in mcp.json and its row in the list. */}
       {server && (
         <>
-          <ConfigField label={t("config.name")}>
+          {!isManual && <ConfigField label={t("config.name")}>
             <input
               id={nameId}
               className="mcp-add-input"
@@ -283,7 +432,7 @@ export function McpAddServer({
               autoCorrect="off"
               onChange={(event) => change({ name: event.target.value })}
             />
-          </ConfigField>
+          </ConfigField>}
           <McpImportNotes notes={nameNotes} fields={server.fields} />
           {submitBlock?.kind === "name-taken" && (
             <span className="mcp-config-line">
@@ -428,7 +577,7 @@ export function McpAddServer({
                   variant="danger"
                   size="small"
                   disabled={busy || controlsBusy || submitBlock !== undefined}
-                  onClick={() => onSubmit(mcpAddRequest(draft, analysis, failure.names))}
+                  onClick={() => onSubmit(mcpAddRequest(analysisDraft, analysis, failure.names))}
                 >
                   {t("mcp.add.hostEnv.confirm")}
                 </ConfigButton>

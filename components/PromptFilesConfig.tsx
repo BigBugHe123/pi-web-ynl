@@ -8,6 +8,7 @@ import {
   ConfigDetailStack,
   ConfigDetailTitle,
   ConfigFooter,
+  ConfigPanelShell,
   ConfigSaveTarget,
   ConfigSidebar,
   ConfigSidebarGroupLabel,
@@ -20,7 +21,7 @@ import {
 type Kind = "system" | "append_system" | "agents";
 type Scope = "global" | "project";
 
-export function PromptFilesConfig({ cwd }: { cwd: string | null }) {
+export function PromptFilesConfig({ cwd, onClose }: { cwd: string | null; onClose: () => void }) {
   const { t } = useI18n();
   const [kind, setKind] = useState<Kind>("system");
   const [scope, setScope] = useState<Scope>(cwd ? "project" : "global");
@@ -78,34 +79,38 @@ export function PromptFilesConfig({ cwd }: { cwd: string | null }) {
     ? `~/.pi/agent/${filename}`
     : `${cwd ?? "<project>"}/${kind === "agents" ? filename : `.pi/${filename}`}`;
 
-  return <ConfigSplitView>
-    <ConfigSidebar>
-      <ConfigSidebarList>
-        <div className="config-sidebar-group">
-          <ConfigSidebarGroupLabel>{t("prompts.title")}</ConfigSidebarGroupLabel>
-          {(["system", "append_system", "agents"] as const).map(value => {
-            const label = value === "system" ? "SYSTEM.md" : value === "append_system" ? "APPEND_SYSTEM.md" : "AGENTS.md";
-            return <ConfigSidebarItem key={value} active={kind === value} onClick={() => setKind(value)}>
-              <ConfigSidebarText className="is-grow">{label}</ConfigSidebarText>
-            </ConfigSidebarItem>;
-          })}
-        </div>
-      </ConfigSidebarList>
-    </ConfigSidebar>
-    <ConfigDetail>
-      <ConfigDetailStack className="is-full-height">
-        <div className="prompts-detail-heading">
-          <ConfigDetailTitle>{filename}</ConfigDetailTitle>
-          <ConfigSaveTarget value={scope} label={t("config.saveTo")} options={(["global", "project"] as const).map(value => ({ value, label: t(`prompts.scope.${value}`), disabled: saving || (value === "project" && !cwd) }))} path={path} onChange={setScope} />
-          {kind === "agents" && scope === "project" && <p className="settings-general-description">{t("prompts.agentsRootOnly")}</p>}
-        </div>
-        <textarea aria-label={filename} value={content} disabled={loading || saving || (scope === "project" && !cwd)} onChange={event => setContent(event.target.value)} spellCheck={false} className="prompts-editor" />
-        <p className="settings-general-description prompts-help">{t("prompts.emptyFallback")}</p>
-        <ConfigFooter status={<span role="status">{status || (loading ? t("prompts.loading") : !exists ? t("prompts.notCreated") : "")}</span>}>
-          <ConfigButton variant="danger" onClick={() => void remove()} disabled={loading || saving || !exists}>{t("prompts.delete")}</ConfigButton>
-          <ConfigButton onClick={() => void save()} disabled={loading || saving || (scope === "project" && !cwd)}>{saving ? t("prompts.saving") : t("prompts.save")}</ConfigButton>
-        </ConfigFooter>
-      </ConfigDetailStack>
-    </ConfigDetail>
-  </ConfigSplitView>;
+  return (
+    <ConfigPanelShell embedded title={t("settings.prompts")} onClose={onClose}>
+      <ConfigSplitView>
+        <ConfigSidebar>
+          <ConfigSidebarList>
+            <div className="config-sidebar-group">
+              <ConfigSidebarGroupLabel>{t("prompts.title")}</ConfigSidebarGroupLabel>
+              {(["system", "append_system", "agents"] as const).map(value => {
+                const label = value === "system" ? "SYSTEM.md" : value === "append_system" ? "APPEND_SYSTEM.md" : "AGENTS.md";
+                return <ConfigSidebarItem key={value} active={kind === value} onClick={() => setKind(value)}>
+                  <ConfigSidebarText className="is-grow">{label}</ConfigSidebarText>
+                </ConfigSidebarItem>;
+              })}
+            </div>
+          </ConfigSidebarList>
+        </ConfigSidebar>
+        <ConfigDetail>
+          <ConfigDetailStack className="is-full-height">
+            <div className="prompts-detail-heading">
+              <ConfigDetailTitle>{filename}</ConfigDetailTitle>
+              <ConfigSaveTarget value={scope} label={t("config.saveTo")} options={(["global", "project"] as const).map(value => ({ value, label: t(`prompts.scope.${value}`), disabled: saving || (value === "project" && !cwd) }))} path={path} onChange={setScope} />
+              {kind === "agents" && scope === "project" && <p className="settings-general-description">{t("prompts.agentsRootOnly")}</p>}
+            </div>
+            <textarea aria-label={filename} value={content} disabled={loading || saving || (scope === "project" && !cwd)} onChange={event => setContent(event.target.value)} spellCheck={false} className="prompts-editor" />
+            <p className="settings-general-description prompts-help">{t("prompts.emptyFallback")}</p>
+          </ConfigDetailStack>
+        </ConfigDetail>
+      </ConfigSplitView>
+      <ConfigFooter className="prompts-footer" status={<span role="status">{status || (loading ? t("prompts.loading") : !exists ? t("prompts.notCreated") : "")}</span>}>
+        <ConfigButton size="small" variant="danger" onClick={() => void remove()} disabled={loading || saving || !exists}>{t("prompts.delete")}</ConfigButton>
+        <ConfigButton size="small" onClick={() => void save()} disabled={loading || saving || (scope === "project" && !cwd)}>{saving ? t("prompts.saving") : t("prompts.save")}</ConfigButton>
+      </ConfigFooter>
+    </ConfigPanelShell>
+  );
 }

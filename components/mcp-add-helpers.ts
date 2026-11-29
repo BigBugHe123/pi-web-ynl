@@ -38,9 +38,29 @@ import { isBlockingFileProblem, mcpProjectTrustable, mcpWritesOff } from "./mcp-
 // where it can be saved, and why Add cannot be used. Rust validates and writes
 // the structured candidate that `mcpAddRequest()` sends.
 
+export interface McpKeyValueEntry {
+  key: string;
+  value: string;
+}
+
+export interface McpManualDraft {
+  transport: "http" | "stdio";
+  url: string;
+  headers: McpKeyValueEntry[];
+  command: string;
+  args: string;
+  env: McpKeyValueEntry[];
+  importedConfig?: McpServerConfig;
+}
+
+export const EMPTY_MCP_MANUAL_DRAFT: McpManualDraft = {
+  transport: "http", url: "", headers: [], command: "", args: "", env: [],
+};
+
 /** What the user has typed into the add pane; the panel keeps it while another row is shown. */
 export interface McpAddDraft {
   text: string;
+  manual?: McpManualDraft;
   /** "Enable pi mcp syntax": JSON values keep `${VAR}`, `$$` and `!command` as written. */
   rawPi: boolean;
   /** Which of the paste's servers, in the importer's order. */
@@ -58,6 +78,27 @@ export interface McpAddDraft {
 }
 
 export const EMPTY_MCP_ADD_DRAFT: McpAddDraft = { text: "", rawPi: false, server: 0, values: {}, references: {}, secretReferences: {} };
+
+/** Adapt form values to the same validation and secret review as an imported config. */
+export function mcpAddDraftForAnalysis(draft: McpAddDraft): McpAddDraft {
+  const { manual } = draft;
+  if (draft.text.trim() || !manual) return draft;
+  const target = manual.transport === "http" ? manual.url : manual.command;
+  if (!target.trim()) return draft;
+
+  const toRecord = (entries: McpKeyValueEntry[]) => Object.fromEntries(
+    entries.filter(({ key }) => key.trim()).map(({ key, value }) => [key.trim(), value]),
+  );
+  const config: McpServerConfig = manual.transport === "http"
+    ? { ...(manual.importedConfig && "url" in manual.importedConfig ? manual.importedConfig : {}), type: "http", url: manual.url, headers: toRecord(manual.headers) }
+    : { ...(manual.importedConfig && "command" in manual.importedConfig ? manual.importedConfig : {}), type: "stdio", command: manual.command, args: manual.args.split("\n").filter(Boolean), env: toRecord(manual.env) };
+  return {
+    ...draft,
+    text: JSON.stringify({ mcpServers: { "mcp-server": config } }),
+    rawPi: manual.importedConfig !== undefined,
+    name: draft.name ?? "",
+  };
+}
 
 /**
  * What the values typed into the draft were typed for: the picked server's
