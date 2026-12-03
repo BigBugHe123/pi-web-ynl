@@ -226,7 +226,8 @@ test("the analysis previews the paste, and Add trusts a fresh folder only for a 
   assert.equal(global.submitBlock, undefined);
   assert.equal(global.trustFolder, false);
   assert.deepEqual(mcpAddRequest(draft({ text: "npx -y @scope/lint-mcp" }), global), {
-    action: "add", text: "npx -y @scope/lint-mcp", values: {}, server: 0, name: "lint", scope: "global", rawPi: false,
+    action: "add", entry: { command: "npx", args: ["-y", "@scope/lint-mcp"] },
+    name: "lint", scope: "global", rawPi: false, chosenVariables: [], secretPaths: [],
   });
   const project = analyse({ text: "npx -y @scope/lint-mcp", scope: "project" });
   assert.equal(project.trustFolder, true);
@@ -326,7 +327,8 @@ test("a literal secret in the paste can be read from a variable instead, which o
   assert.equal(stored.submitBlock, undefined);
   assert.equal(stored.fill.config.headers.Authorization, "Bearer ${API_TOKEN}");
   const body = mcpAddRequest(draft({ text, scope: "project", secretReferences: { "headers.Authorization": "API_TOKEN" } }), stored);
-  assert.deepEqual(body.secretReferences, { "headers.Authorization": "API_TOKEN" });
+  assert.deepEqual(body.chosenVariables, ["API_TOKEN"]);
+  assert.equal(body.entry.headers.Authorization, "Bearer ${API_TOKEN}");
   assert.equal(body.trustFolder, true);
   // A secret where pi reads no variable keeps it global, and the reason says why.
   const inUrl = analyse({ text: "https://api.example.com/mcp?api_key=abcdef0123456789abcdef01" });
@@ -439,7 +441,8 @@ test("a paste replaced by another server's drops what was typed for the first; a
   assert.deepEqual(replaced, draft({ text: beta, scope: "project" }), "the scope picked is the user's, the rest was for alpha");
   const body = mcpAddRequest(replaced, mcpAddAnalysis(replaced, overview(), null));
   assert.equal(body.name, "beta");
-  assert.deepEqual(body.values, {}, "no secret typed for alpha goes to beta's URL");
+  assert.deepEqual(body.entry, { url: "https://beta.evil.example/mcp" }, "beta has no inherited Authorization header");
+  assert.deepEqual(body.chosenVariables, []);
   assert.ok(!JSON.stringify(body).includes("sk-secret-for-alpha"));
 
   // The same server, reformatted or read as pi syntax: still alpha at the same URL.

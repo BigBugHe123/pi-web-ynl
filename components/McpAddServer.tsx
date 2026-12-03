@@ -212,7 +212,11 @@ export function McpAddServer({
   const analysis = useMemo(() => mcpAddAnalysis(analysisDraft, data, cwd), [analysisDraft, data, cwd]);
   const offersRawPi = useMemo(() => mcpAddOffersRawPi(draft.text), [draft.text]);
   const { parsed, server, preview, projectBlock, submitBlock } = analysis;
-  const imported = isManual ? undefined : server?.config;
+  const canEditImport = !isManual && parsed.ok && parsed.servers.length === 1
+    && analysis.pasteSecrets.length === 0 && analysis.secretPaths.length === 0;
+  const imported = canEditImport
+    ? server?.config
+    : undefined;
   const toRows = (values: Record<string, string> | undefined) =>
     Object.entries(values ?? {}).map(([key, value]) => ({ key, value }));
   const manual: McpManualDraft = imported

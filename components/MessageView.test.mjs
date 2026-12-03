@@ -272,7 +272,7 @@ test("streaming input shows the rows pi's partial parse has so far, else its raw
   const cases = [
     // A multi-line command cut mid-escape: its lines, not `\n` escapes.
     { id: "call-bash-streaming", toolName: "bash", rawInput: "{\"command\":\"cd /tmp\\nls -l\\", rows: ["command", "cd /tmp\nls -l"] },
-    { id: "call-bash-timeout", toolName: "bash", rawInput: "{\"command\":\"sleep 5\",\"timeout\":3", rows: ["timeout", "3"] },
+    { id: "call-bash-timeout", toolName: "bash", rawInput: "{\"command\":\"sleep 5\",\"timeout\":3,", rows: ["timeout", "3"] },
     // Nothing parsed yet, or a nested argument begun: the raw text, as before.
     { id: "call-bash-empty", toolName: "bash", rawInput: "{\"comm", rows: null },
     { id: "call-edit-streaming", toolName: "edit", rawInput: "{\"path\":\"a.ts\",\"edits\":[{\"oldText\":\"x", rows: null },

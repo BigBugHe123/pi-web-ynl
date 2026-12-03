@@ -354,13 +354,10 @@ export interface ConfigScopeOption<S extends string> {
 }
 
 /**
- * Chooses the scope something is written to. Why an option is unavailable is
- * shown as text under the control, never only as a tooltip, which a touch
- * screen cannot show. `children` share the switch's line (the submit button,
- * where the result goes), so the reason sits under that whole line instead of
- * pulling them out of line with the switch.
+ * Chooses one option from a short list. The reason an option is unavailable
+ * appears beneath the whole row, including any inline controls.
  */
-export function ConfigScopeSwitch<S extends string>({
+export function ConfigChoiceSwitch<S extends string>({
   value,
   options,
   label,
@@ -412,6 +409,8 @@ export function ConfigScopeSwitch<S extends string>({
   );
 }
 
+export { ConfigChoiceSwitch as ConfigScopeSwitch };
+
 /**
  * A path that may wrap between folders: a break opportunity after each
  * separator, so a narrow pane breaks `~/.pi/agent/agents/` before the file
@@ -453,7 +452,7 @@ export function ConfigSaveTarget<S extends string>({
 }) {
   return (
     <div className="config-save-target">
-      <ConfigScopeSwitch
+      <ConfigChoiceSwitch
         value={value}
         options={options}
         label={label}
@@ -462,7 +461,7 @@ export function ConfigSaveTarget<S extends string>({
         onChange={onChange}
       >
         <span className="config-save-target-path">{typeof path === "string" ? pathWithBreaks(path) : path}</span>
-      </ConfigScopeSwitch>
+      </ConfigChoiceSwitch>
       {children}
     </div>
   );

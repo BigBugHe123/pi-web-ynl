@@ -32,6 +32,7 @@ import {
   ConfigListAction,
   ConfigPanelShell,
   ConfigSaveTarget,
+  ConfigChoiceSwitch,
   ConfigScopeTag,
   ConfigSidebar,
   ConfigSidebarGroupLabel,
@@ -135,10 +136,20 @@ export function resolveSkillLink(href: string, fromDocument: string): { document
   return { document: parts.join("/"), anchor };
 }
 
+const newSkillContent = "---\nname: my-skill\ndescription: \n---\n\n";
+
+async function saveSkill(request: RequestInit, query?: URLSearchParams) {
+  const response = await fetch(`/api/v1/skills/local${query ? `?${query}` : ""}`, request);
+  const data = await response.json().catch(() => null) as { filePath?: string; error?: string } | null;
+  if (!response.ok || !data?.filePath) throw new Error(data?.error ?? `HTTP ${response.status}`);
+  return data.filePath;
+}
+
 function SkillDetail({
   skill,
   cwd,
   onToggle,
+  onSaved,
   toggling,
   saveError,
   updateStatus,
@@ -151,6 +162,7 @@ function SkillDetail({
   skill: Skill;
   cwd: string;
   onToggle: (skill: Skill) => void;
+  onSaved: () => void;
   toggling: boolean;
   saveError: string | null;
   updateStatus?: SkillUpdateResult;
@@ -163,6 +175,11 @@ function SkillDetail({
   const { t } = useI18n();
   const label = sourceLabel(skill);
   const enabled = !skill.disableModelInvocation;
+  const [source, setSource] = useState<string | null>(null);
+  const [edit, setEdit] = useState<{ original: string; content: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [sourceRevision, setSourceRevision] = useState(0);
   const [instructions, setInstructions] = useState<string | null>(null);
   const [instructionsError, setInstructionsError] = useState<string | null>(null);
   // Documents opened from the instructions' links; the last one shows.
@@ -193,6 +210,7 @@ function SkillDetail({
   useEffect(() => {
     const controller = new AbortController();
     setInstructions(null);
+    setSource(null);
     setInstructionsError(null);
 
     const load = async () => {
@@ -204,6 +222,8 @@ function SkillDetail({
         if (!response.ok || data.error || typeof data.content !== "string") {
           throw new Error(data.error ?? `HTTP ${response.status}`);
         }
+        if (controller.signal.aborted) return;
+        if (documentPath === rootDocument) setSource(data.content);
         setInstructions(skillInstructionsBody(data.content, documentPath === rootDocument ? skill.name : undefined));
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -213,7 +233,27 @@ function SkillDetail({
 
     void load();
     return () => controller.abort();
-  }, [cwd, skill.filePath, skill.name, documentPath, rootDocument]);
+  }, [cwd, skill.filePath, skill.name, documentPath, rootDocument, sourceRevision]);
+
+  async function saveEdit() {
+    if (!edit || saving) return;
+    setSaving(true);
+    setEditError(null);
+    try {
+      await saveSkill({
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd, filePath: skill.filePath, ...edit }),
+      });
+      setEdit(null);
+      setSourceRevision((revision) => revision + 1);
+      onSaved();
+    } catch (error) {
+      setEditError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <ConfigDetailStack>
@@ -227,7 +267,13 @@ function SkillDetail({
             </span>
           </ConfigDetailHeaderInfo>
           <ConfigDetailActions>
+            {source !== null && edit === null && documentPath === rootDocument && (
+              <ConfigButton size="small" disabled={toggling || updating} onClick={() => setEdit({ original: source, content: source })}>
+                {t("skills.editSource")}
+              </ConfigButton>
+            )}
             <ConfigSwitch
+              disabled={edit !== null}
               checked={enabled}
               loading={toggling}
               label={enabled ? t("i18n.visibleInPrompt") : t("i18n.hiddenFromPrompt")}
@@ -310,7 +356,7 @@ function SkillDetail({
                 variant="primary"
                 size="small"
                 onClick={onUpdate}
-                disabled={updating || checkingUpdate}
+                disabled={updating || checkingUpdate || edit !== null}
               >
                  {updating ? t("i18n.updating") : t("i18n.update")}
               </ConfigButton>
@@ -345,7 +391,29 @@ function SkillDetail({
             </ConfigDetailHeaderInfo>
           </ConfigDetailHeader>
         )}
-        {instructionsError ? (
+        {edit !== null ? (
+          <>
+            <textarea
+              className="prompts-editor"
+              aria-label={rootDocument}
+              value={edit.content}
+              onChange={(event) => setEdit({ ...edit, content: event.target.value })}
+              disabled={saving}
+              spellCheck={false}
+            />
+            <ConfigDetailActions>
+              <ConfigButton disabled={saving} onClick={() => {
+                setEdit(null);
+                setEditError(null);
+                setSourceRevision((revision) => revision + 1);
+              }}>{t("i18n.cancel")}</ConfigButton>
+              <ConfigButton variant="primary" disabled={saving || edit.content === edit.original || !edit.content.trim()} onClick={() => void saveEdit()}>
+                {t(saving ? "i18n.saving" : "i18n.save")}
+              </ConfigButton>
+            </ConfigDetailActions>
+            {editError && <span role="alert" className="skill-instructions-status is-error">{editError}</span>}
+          </>
+        ) : instructionsError ? (
           <span role="alert" className="skill-instructions-status is-error">{instructionsError}</span>
         ) : instructions === null ? (
           <span role="status" className="skill-instructions-status">{t("i18n.loading")}</span>
@@ -370,7 +438,7 @@ function AddSkillPanel({
   cwd: string;
   installedPackages: Record<SkillInstallScope, ReadonlySet<string>>;
   projectResourcesLoaded: boolean;
-  onInstalled: () => void;
+  onInstalled: (filePath?: string) => void;
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
@@ -383,11 +451,40 @@ function AddSkillPanel({
     new Set(),
   );
   const [scope, setScope] = useState<"global" | "project">("global");
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [mode, setMode] = useState<"repository" | "manual" | "upload">("repository");
+  const [draft, setDraft] = useState(newSkillContent);
+  const [archive, setArchive] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const scopeUnavailable = scope === "project" && !projectResourcesLoaded;
+  const searchInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
+    if (mode === "repository") searchInput.current?.focus();
+  }, [mode]);
+
+  async function addLocalSkill() {
+    setSaving(true);
+    setLocalError(null);
+    try {
+      const filePath = mode === "manual"
+        ? await saveSkill({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cwd, scope, content: draft }),
+        })
+        : await saveSkill({
+          method: "POST",
+          headers: { "Content-Type": "application/zip" },
+          body: archive,
+        }, new URLSearchParams({ cwd, scope }));
+      onInstalled(filePath);
+    } catch (error) {
+      setLocalError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  }
 
   const search = useCallback(async (q: string) => {
     if (!q.trim()) return;
@@ -463,68 +560,126 @@ function AddSkillPanel({
       >
         <ConfigAddSourceHeading
           title={t("i18n.addSkill")}
-          catalogs={[{ href: "https://skills.sh", label: "skills.sh" }]}
+          catalogs={mode === "repository" ? [{ href: "https://skills.sh", label: "skills.sh" }] : []}
           target={
             <ConfigSaveTarget
               value={scope}
               label={t("config.saveTo")}
               options={[
-                { value: "global", label: scopeLabel("global", t) },
-                { value: "project", label: scopeLabel("project", t), disabled: !projectResourcesLoaded },
+                { value: "global", label: scopeLabel("global", t), disabled: saving || installing !== null },
+                { value: "project", label: scopeLabel("project", t), disabled: saving || installing !== null || !projectResourcesLoaded },
               ]}
               path={installPath}
-              disabledReason={t("trust.projectScopeUnavailable")}
+              disabledReason={!projectResourcesLoaded ? t("trust.projectScopeUnavailable") : undefined}
               onChange={setScope}
             />
           }
         />
 
-        {/* Search row */}
-        <div style={{ display: "flex", gap: 8 }}>
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === "Enter" && !searching) void search(query);
-            }}
-             placeholder={t("i18n.skillSearchPlaceholder")}
-            style={{
-              flex: 1,
-              padding: "7px 10px",
-              fontSize: 12,
-              background: "var(--bg-panel)",
-              border: "1px solid var(--border)",
-              borderRadius: 6,
-              color: "var(--text)",
-              outline: "none",
-            }}
-          />
-          <ConfigButton
-            variant="primary"
-            onClick={() => search(query)}
-            disabled={searching || !query.trim()}
-          >
-             {searching ? t("i18n.searching") : t("i18n.search")}
-          </ConfigButton>
-        </div>
-
-        {/* Errors */}
-        {searchError && (
-          <div style={{ fontSize: 12, color: "#f87171" }}>{searchError}</div>
+        <ConfigChoiceSwitch
+          value={mode}
+          label={t("skills.addMethod")}
+          options={[
+            { value: "repository", label: t("skills.fromRepository"), disabled: saving || installing !== null },
+            { value: "manual", label: t("skills.createManually"), disabled: saving || installing !== null },
+            { value: "upload", label: t("skills.uploadZip"), disabled: saving || installing !== null },
+          ]}
+          onChange={(value) => {
+            setMode(value);
+            setLocalError(null);
+            setArchive(null);
+          }}
+        />
+        {mode !== "repository" && (
+          <>
+            {mode === "manual" ? (
+              <ConfigField label="SKILL.md">
+                <textarea
+                  className="prompts-editor"
+                  aria-label="SKILL.md"
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  disabled={saving}
+                  spellCheck={false}
+                />
+              </ConfigField>
+            ) : (
+              <ConfigField label={t("skills.zipContents")}>
+                <input
+                  type="file"
+                  accept=".zip,application/zip"
+                  aria-label={t("skills.uploadZip")}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0] ?? null;
+                    const tooLarge = file !== null && file.size > 10 * 1024 * 1024;
+                    setArchive(tooLarge ? null : file);
+                    setLocalError(tooLarge ? t("skills.zipTooLarge") : null);
+                  }}
+                  disabled={saving}
+                />
+              </ConfigField>
+            )}
+            <ConfigDetailActions>
+              <ConfigButton
+                variant="primary"
+                disabled={saving || scopeUnavailable || (mode === "manual" ? !draft.trim() : !archive)}
+                onClick={() => void addLocalSkill()}
+              >
+                {t(saving ? "i18n.saving" : mode === "manual" ? "i18n.save" : "i18n.install")}
+              </ConfigButton>
+            </ConfigDetailActions>
+            {localError && <span role="alert" className="skill-instructions-status is-error">{localError}</span>}
+          </>
         )}
-        {installError && (
-          <div
-            style={{ fontSize: 12, color: "#f87171", wordBreak: "break-word" }}
-          >
-            {installError}
-          </div>
+        {mode === "repository" && (
+          <>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                ref={searchInput}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === "Enter" && !searching) void search(query);
+                }}
+                 placeholder={t("i18n.skillSearchPlaceholder")}
+                style={{
+                  flex: 1,
+                  padding: "7px 10px",
+                  fontSize: 12,
+                  background: "var(--bg-panel)",
+                  border: "1px solid var(--border)",
+                  borderRadius: 6,
+                  color: "var(--text)",
+                  outline: "none",
+                }}
+              />
+              <ConfigButton
+                variant="primary"
+                onClick={() => search(query)}
+                disabled={searching || !query.trim()}
+              >
+                 {searching ? t("i18n.searching") : t("i18n.search")}
+              </ConfigButton>
+            </div>
+
+            {/* Errors */}
+            {searchError && (
+              <div style={{ fontSize: 12, color: "#f87171" }}>{searchError}</div>
+            )}
+            {installError && (
+              <div
+                style={{ fontSize: 12, color: "#f87171", wordBreak: "break-word" }}
+              >
+                {installError}
+              </div>
+            )}
+          </>
         )}
       </div>
 
       {/* ── Results list ── */}
-      {results.length > 0 && (
+      {mode === "repository" && results.length > 0 && (
         <div style={{ flex: 1, overflowY: "auto" }}>
           {results.map((r) => {
             const isInstalled =
@@ -606,7 +761,7 @@ function AddSkillPanel({
                   onClick={() =>
                     !isInstalled && !isInstalling && install(r.package)
                   }
-                  disabled={isInstalled || isInstalling || installing !== null}
+                  disabled={scopeUnavailable || isInstalled || isInstalling || installing !== null}
                   style={{
                     flexShrink: 0,
                     background: isInstalled ? "rgba(34,197,94,0.1)" : "none",
@@ -637,12 +792,14 @@ export function SkillsConfig({
   onClose,
   embedded = false,
   trust,
+  onTrustProject,
 }: {
   cwd: string;
   onClose: () => void;
   embedded?: boolean;
   /** The page's trust status for `cwd`; a new decision loads the list again. */
   trust?: ProjectTrustStatus | null;
+  onTrustProject?: () => void;
 }) {
   const { t } = useI18n();
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -884,7 +1041,13 @@ export function SkillsConfig({
   return (
     <ConfigPanelShell embedded={embedded} title={t("common.skills")} subtitle={shortenPath(cwd)} closeLabel={t("i18n.close")} onClose={onClose}>
 
-        {!projectResourcesLoaded && <ConfigTrustNotice message={t("trust.skillsNotLoaded")} />}
+        {!projectResourcesLoaded && (
+          <ConfigTrustNotice
+            message={t("trust.skillsNotLoaded")}
+            trustLabel={t("trust.trustProject")}
+            onTrust={onTrustProject}
+          />
+        )}
 
         {/* Body */}
         <ConfigSplitView>
@@ -1033,7 +1196,11 @@ export function SkillsConfig({
                       .map((skill) => skill.install!.package),
                   ),
                 }}
-                onInstalled={() => {
+                onInstalled={(filePath) => {
+                  if (filePath) {
+                    setSelected(filePath);
+                    setAddMode(false);
+                  }
                   void loadSkills();
                 }}
               />
@@ -1043,6 +1210,7 @@ export function SkillsConfig({
                 skill={selectedSkill}
                 cwd={cwd}
                 onToggle={toggle}
+                onSaved={() => void loadSkills()}
                 toggling={toggling.has(selectedSkill.filePath)}
                 saveError={saveError}
                 updateStatus={

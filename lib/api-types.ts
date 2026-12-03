@@ -944,6 +944,8 @@ export interface PluginStandaloneExtensionInfo extends PluginResourceInfo {
   scope: PluginScope;
   enabled: boolean;
   description?: string;
+  manifest?: Record<string, unknown>;
+  manifestPath?: string;
 }
 
 export type PluginUpdateState =
@@ -963,6 +965,7 @@ export interface PluginUpdateResult {
 
 export interface PluginPackageInfo {
   source: string;
+  manifest?: Record<string, unknown>;
   scope: PluginScope;
   canCheckForUpdates: boolean;
   filtered: boolean;

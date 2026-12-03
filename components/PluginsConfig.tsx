@@ -17,6 +17,7 @@ import {
   setLastSettingsSelection,
 } from "@/lib/settings-navigation";
 import {
+  ConfigAddSourceHeading,
   ConfigAddSourcePanel,
   ConfigButton,
   ConfigDetail,
@@ -28,11 +29,13 @@ import {
   ConfigDetailStack,
   ConfigDetailTitle,
   ConfigEmptyState,
+  ConfigField,
   ConfigFooter,
   ConfigFooterStatus,
   ConfigListAction,
   ConfigPanelShell,
   ConfigSaveTarget,
+  ConfigChoiceSwitch,
   ConfigScopeTag,
   ConfigSidebar,
   ConfigSidebarGroupLabel,
@@ -49,7 +52,11 @@ import {
 } from "./SettingsUi";
 import { itemsToSwitch, projectTrustReloadKey } from "./settings-ui-helpers";
 
+import { PluginFilePicker } from "./PluginFilePicker";
+import { PluginPackageEditor, type PluginManifest } from "./PluginPackageEditor";
+
 type PluginScope = PluginPackageInfo["scope"];
+
 type PluginAction = "install" | "remove" | "update" | "disable" | "enable";
 type Translate = ReturnType<typeof useI18n>["t"];
 
@@ -254,6 +261,9 @@ function AddPluginPanel({
   onSourceChange,
   onScopeChange,
   onInstall,
+  onConfigure,
+  onUpload,
+  onModeChange,
 }: {
   cwd: string;
   source: string;
@@ -264,8 +274,89 @@ function AddPluginPanel({
   onSourceChange: (value: string) => void;
   onScopeChange: (scope: PluginScope) => void;
   onInstall: () => void;
+  onConfigure: (config: PluginManifest, file?: File) => void;
+  onUpload: (file: File) => void;
+  onModeChange: () => void;
 }) {
   const { t } = useI18n();
+  const [mode, setMode] = useState<"source" | "manual" | "upload">("source");
+  const [archive, setArchive] = useState<File | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const scopeUnavailable = scope === "project" && !projectResourcesLoaded;
+  const scopeRoot = scope === "project" ? `${shortenPath(cwd)}/.pi` : "~/.pi/agent";
+  const target = (
+    <>
+      <ConfigSaveTarget
+        value={scope}
+        label={t("config.saveTo")}
+        options={[
+          { value: "global", label: scopeLabel("global", t), disabled: busy },
+          { value: "project", label: scopeLabel("project", t), disabled: busy || !projectResourcesLoaded },
+        ]}
+        path={mode === "source" ? installLocation(scope, cwd) : `${scopeRoot}/uploaded-plugins`}
+        disabledReason={!projectResourcesLoaded ? t("trust.projectScopeUnavailable") : undefined}
+        onChange={onScopeChange}
+      />
+      <ConfigChoiceSwitch
+        value={mode}
+        label={t("skills.addMethod")}
+        options={[
+          { value: "source", label: t("plugins.fromSource"), disabled: busy },
+          { value: "manual", label: t("plugins.manualConfig"), disabled: busy },
+          { value: "upload", label: t("plugins.uploadNative"), disabled: busy },
+        ]}
+        onChange={(value) => {
+          if (value === mode) return;
+          setMode(value);
+          onModeChange();
+          setArchive(null);
+          setFileError(null);
+        }}
+      />
+    </>
+  );
+
+  if (mode !== "source") {
+    return (
+      <ConfigDetailStack>
+        <ConfigAddSourceHeading title={t("i18n.addPlugin")} catalogs={[]} target={target} />
+        {mode === "manual" ? (
+          <PluginPackageEditor
+            initial={{ name: "", version: "0.1.0", pi: { native: [] } }}
+            busy={busy}
+            canSave={!scopeUnavailable}
+            allowUpload
+            error={actionError}
+            onSave={onConfigure}
+          />
+        ) : (
+          <>
+            <ConfigField label={t("plugins.zipContents")}>
+              <PluginFilePicker
+                accept=".zip,.tar.gz,.tgz"
+                label={t("plugins.chooseArchive")}
+                emptyLabel={t("plugins.noFileSelected")}
+                file={archive}
+                disabled={busy}
+                onChange={(file) => {
+                  const oversized = file !== undefined && file.size > 50 * 1024 * 1024;
+                  const unsupported = file !== undefined && !/\.(?:zip|tgz|tar\.gz)$/i.test(file.name);
+                  setArchive(oversized || unsupported ? null : file ?? null);
+                  setFileError(oversized ? t("plugins.zipTooLarge") : unsupported ? t("plugins.zipContents") : null);
+                }}
+              />
+            </ConfigField>
+            {(fileError || actionError) && <span role="alert" className="config-add-source-error">{fileError || actionError}</span>}
+            <ConfigDetailActions>
+              <ConfigButton variant="primary" disabled={busy || scopeUnavailable || !archive} onClick={() => archive && onUpload(archive)}>
+                {t(busy ? "i18n.installing" : "i18n.install")}
+              </ConfigButton>
+            </ConfigDetailActions>
+          </>
+        )}
+      </ConfigDetailStack>
+    );
+  }
 
   return (
     <ConfigAddSourcePanel
@@ -284,24 +375,12 @@ function AddPluginPanel({
           </svg>
         ),
       }]}
-      target={
-        <ConfigSaveTarget
-          value={scope}
-          label={t("config.saveTo")}
-          options={[
-            { value: "global", label: scopeLabel("global", t) },
-            { value: "project", label: scopeLabel("project", t), disabled: !projectResourcesLoaded },
-          ]}
-          path={installLocation(scope, cwd)}
-          disabledReason={t("trust.projectScopeUnavailable")}
-          onChange={onScopeChange}
-        />
-      }
+      target={target}
       inputLabel={t("config.source")}
       inputId="plugin-source"
       placeholder="npm:@scope/package"
       value={source}
-      canSubmit={!busy && Boolean(source.trim())}
+      canSubmit={!busy && !scopeUnavailable && Boolean(source.trim())}
       normalizeValue={normalizePluginSourceInput}
       onValueChange={onSourceChange}
       onSubmit={onInstall}
@@ -312,7 +391,7 @@ function AddPluginPanel({
       <ConfigButton
         variant="primary"
         onClick={onInstall}
-        disabled={busy || !source.trim()}
+        disabled={busy || scopeUnavailable || !source.trim()}
         className="is-pushed-right"
       >
         {busy ? t("i18n.installing") : t("i18n.install")}
@@ -334,6 +413,7 @@ function PackageDetail({
   onAction,
   onCheckUpdate,
   onReloadSession,
+  onConfigure,
 }: {
   pkg: PluginPackageInfo;
   cwd: string;
@@ -347,6 +427,7 @@ function PackageDetail({
   onAction: (action: PluginAction, pkg: PluginPackageInfo) => void;
   onCheckUpdate: () => void;
   onReloadSession: () => void;
+  onConfigure: (manifest: PluginManifest, original: PluginManifest, pkg: PluginPackageInfo) => Promise<boolean>;
 }) {
   const { t } = useI18n();
   const key = packageKey(pkg);
@@ -357,6 +438,35 @@ function PackageDetail({
   const updateAvailable = updateStatus?.state === "update-available";
   const description = pkg.description?.trim();
   const reloadReasonId = useId();
+  const [editing, setEditing] = useState<PluginManifest | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  if (editing) {
+    return (
+      <ConfigDetailStack>
+        <ConfigDetailHeader>
+          <ConfigDetailHeaderInfo>
+            <ConfigScopeTag scope={pkg.scope}>{scopeLabel(pkg.scope, t)}</ConfigScopeTag>
+            <ConfigDetailTitle>{t("plugins.editConfig")}</ConfigDetailTitle>
+          </ConfigDetailHeaderInfo>
+        </ConfigDetailHeader>
+        <PluginPackageEditor
+          initial={editing}
+          busy={saving}
+          error={actionError}
+          onCancel={() => setEditing(null)}
+          onSave={async (config) => {
+            setSaving(true);
+            try {
+              if (await onConfigure(config, editing, pkg)) setEditing(null);
+            } finally {
+              setSaving(false);
+            }
+          }}
+        />
+      </ConfigDetailStack>
+    );
+  }
 
   return (
     <ConfigDetailStack>
@@ -393,6 +503,9 @@ function PackageDetail({
           </ConfigDetailHeaderInfo>
 
           <ConfigDetailActions>
+            <ConfigButton size="small" disabled={busyKey !== null || !pkg.manifest} onClick={() => setEditing(pkg.manifest ?? null)}>
+              {t("plugins.editConfig")}
+            </ConfigButton>
             <ConfigButton
               size="small"
               variant={updateAvailable ? "primary" : undefined}
@@ -531,14 +644,21 @@ function PackageDetail({
   );
 }
 
-function StandaloneExtensionDetail({ extension, busy, actionError, actionMessage, onToggle }: {
+function StandaloneExtensionDetail({ extension, busy, actionError, actionMessage, onToggle, onConfigure }: {
   extension: PluginStandaloneExtensionInfo;
   busy: boolean;
   actionError: string | null;
   actionMessage: string | null;
   onToggle: (enabled: boolean) => void;
+  onConfigure: (manifest: PluginManifest, original: PluginManifest, extension: PluginStandaloneExtensionInfo) => Promise<boolean>;
 }) {
   const { t } = useI18n();
+  const [editing, setEditing] = useState<PluginManifest | null>(null);
+  if (editing) {
+    return <PluginPackageEditor initial={editing} busy={busy} error={actionError}
+      onCancel={() => setEditing(null)}
+      onSave={async (manifest) => { if (await onConfigure(manifest, editing, extension)) setEditing(null); }} />;
+  }
   const status = extension.enabled ? "loaded" : "disabled";
 
   return (
@@ -549,6 +669,9 @@ function StandaloneExtensionDetail({ extension, busy, actionError, actionMessage
           <ConfigDetailTitle>{extension.name}</ConfigDetailTitle>
         </ConfigDetailHeaderInfo>
         <ConfigDetailActions>
+          {extension.manifest && extension.manifestPath && (
+            <ConfigButton size="small" disabled={busy} onClick={() => setEditing(extension.manifest ?? null)}>{t("plugins.editConfig")}</ConfigButton>
+          )}
           <ConfigSwitch
             checked={extension.enabled}
             loading={busy}
@@ -587,6 +710,7 @@ export function PluginsConfig({
   onReloaded,
   embedded = false,
   trust,
+  onTrustProject,
 }: {
   cwd: string;
   sessionId: string | null;
@@ -595,6 +719,7 @@ export function PluginsConfig({
   embedded?: boolean;
   /** The page's trust status for `cwd`; a new decision loads the list again. */
   trust?: ProjectTrustStatus | null;
+  onTrustProject?: () => void;
 }) {
   const { t } = useI18n();
   const [data, setData] = useState<PluginsResponse | null>(null);
@@ -627,8 +752,8 @@ export function PluginsConfig({
       .filter((group) => group.packages.length > 0);
   }, [packages]);
 
-  const loadPlugins = useCallback(async () => {
-    setLoading(true);
+  const loadPlugins = useCallback(async (preferred?: Pick<PluginPackageInfo, "source" | "scope">, refresh = false) => {
+    if (!refresh) setLoading(true);
     setError(null);
     setGroupStatus(null);
     try {
@@ -638,6 +763,10 @@ export function PluginsConfig({
       setData(next);
       setAddMode((current) => (next.packages.length === 0 && next.standaloneExtensions.length === 0) || current);
       setSelected((current) => {
+        if (preferred) {
+          const found = findInstalledPackage(next.packages, preferred.source, preferred.scope);
+          if (found) return packageKey(found);
+        }
         if (current && (
           next.packages.some((pkg) => packageKey(pkg) === current)
           || next.standaloneExtensions.some((extension) => extensionKey(extension) === current)
@@ -905,6 +1034,62 @@ export function PluginsConfig({
     }
   }, [cwd, installScope, installSource, t]);
 
+  const saveLocalPackage = async (change:
+    | { archive: File }
+    | { manifest: PluginManifest; executable: File }
+    | { manifest: PluginManifest; original: PluginManifest; pkg: PluginPackageInfo }
+    | { manifest: PluginManifest; original: PluginManifest; extension: PluginStandaloneExtensionInfo }
+  ) => {
+    const pkg = "pkg" in change ? change.pkg : undefined;
+    const extension = "extension" in change ? change.extension : undefined;
+    const scope = pkg?.scope ?? extension?.scope ?? installScope;
+    let endpoint = "/api/v1/plugins/local";
+    let request: RequestInit;
+    if ("archive" in change) {
+      endpoint += `?${new URLSearchParams({ cwd, scope })}`;
+      request = {
+        method: "POST",
+        headers: { "Content-Type": /\.zip$/i.test(change.archive.name) ? "application/zip" : "application/gzip" },
+        body: change.archive,
+      };
+    } else if ("executable" in change) {
+      endpoint += `?${new URLSearchParams({ cwd, scope })}`;
+      const form = new FormData();
+      form.append("manifest", JSON.stringify(change.manifest));
+      form.append("file", change.executable);
+      request = { method: "POST", headers: { "X-Pi-Upload": "1" }, body: form };
+    } else {
+      request = {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cwd, scope, manifest: change.manifest, original: change.original,
+          source: pkg?.source, nativeManifest: extension?.manifestPath,
+        }),
+      };
+    }
+    setBusyKey(extension ? `configure:${extensionKey(extension)}` : pkg ? `configure:${packageKey(pkg)}` : "install:local");
+    setActionError(null);
+    setActionMessage(null);
+    setGroupStatus(null);
+    try {
+      const response = await fetch(endpoint, request);
+      const data = await response.json().catch(() => null) as { source?: string; error?: string } | null;
+      if (!response.ok || typeof data?.source !== "string") throw new Error(data?.error ?? `HTTP ${response.status}`);
+      await loadPlugins(data.source ? { source: data.source, scope } : undefined, true);
+      setAddMode(false);
+      setInstallSource("");
+      const message = t(pkg || extension ? "plugins.configSaved" : "i18n.packageInstalled");
+      setActionMessage(sessionId ? `${message} ${t("agents.reloadRequired")}` : message);
+      return true;
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const reloadSession = useCallback(async () => {
     if (!sessionId) return;
     setBusyKey("reload");
@@ -933,7 +1118,7 @@ export function PluginsConfig({
   return (
     <ConfigPanelShell embedded={embedded} title={t("common.plugins")} subtitle={shortenPath(cwd)} closeLabel={t("i18n.close")} onClose={onClose}>
 
-        {!projectResourcesLoaded && <ConfigTrustNotice message={t("trust.pluginsNotLoaded")} />}
+        {!projectResourcesLoaded && <ConfigTrustNotice message={t("trust.pluginsNotLoaded")} trustLabel={t("trust.trustProject")} onTrust={onTrustProject} />}
 
         <ConfigSplitView>
           <ConfigSidebar>
@@ -1058,14 +1243,19 @@ export function PluginsConfig({
                 onSourceChange={setInstallSource}
                 onScopeChange={setInstallScope}
                 onInstall={installPlugin}
+                onConfigure={(manifest, executable) => { if (executable) void saveLocalPackage({ manifest, executable }); }}
+                onUpload={(archive) => void saveLocalPackage({ archive })}
+                onModeChange={() => setActionError(null)}
               />
             ) : loading ? null : selectedExtension ? (
               <StandaloneExtensionDetail
+                key={extensionKey(selectedExtension)}
                 extension={selectedExtension}
-                busy={busyKey === `enable:${extensionKey(selectedExtension)}` || busyKey === `disable:${extensionKey(selectedExtension)}`}
+                busy={busyKey !== null}
                 actionError={actionError}
                 actionMessage={actionMessage}
                 onToggle={(enabled) => void toggleStandaloneExtension(selectedExtension, enabled)}
+                onConfigure={(manifest, original, extension) => saveLocalPackage({ manifest, original, extension })}
               />
             ) : selectedPackage ? (
               <PackageDetail
@@ -1082,6 +1272,7 @@ export function PluginsConfig({
                 onAction={runAction}
                 onCheckUpdate={() => void checkForUpdates(selectedPackage)}
                 onReloadSession={reloadSession}
+                onConfigure={(manifest, original, pkg) => saveLocalPackage({ manifest, original, pkg })}
               />
               ) : (
                 <ConfigEmptyState>{t("i18n.selectPackage")}</ConfigEmptyState>

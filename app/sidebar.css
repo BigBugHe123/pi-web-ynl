@@ -1041,7 +1041,7 @@ a.session-tree-main {
    the versions in the accent for a few seconds. Never cut: New's label
    gives way first, and on a row too narrow for the versions they take the
    sidebar's meta size (data-fit 2, which only they reach: "Pi Web" fits
-   beside the two cells at the sidebar's 180px minimum, and at 11px so do
+   beside the two cells at the sidebar's 180px minimum, and at 10px so do
    the versions with a digit to spare). */
 .sidebar-brand {
   flex: none;
@@ -1110,7 +1110,8 @@ a.session-tree-main {
 }
 
 .sidebar-header[data-fit="2"] .sidebar-brand {
-  font-size: 11px;
+  font-size: 10px;
+  padding-inline: 2px;
 }
 
 .sidebar-header[data-fit="1"] .sidebar-new-label,

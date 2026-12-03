@@ -163,6 +163,8 @@ test("why Project is unavailable is visible text under the switch, never only a 
   assert.match(text(html), /Secrets in the paste headers\.Authorization holds a secret as plain text\. Read it from a variable of the computer running Pi Web Saved in mcp\.json as pasted/);
   assert.doesNotMatch(text(html), /headers\.Authorization holds a secret as plain text, so the server can be saved only in the global mcp\.json/, "the importer's note gives way to the row that says it");
   assert.ok(!html.replace(/<textarea[\s\S]*?<\/textarea>/, "").includes("sk-live"), "the secret itself is shown only in the box it was pasted into");
+  const withReference = pane({ draft: { text: secret, secretReferences: { "headers.Authorization": "API_TOKEN" } } });
+  assert.doesNotMatch(withReference.replace(/<textarea[\s\S]*?<\/textarea>/, ""), /sk-live/);
   // Picked while available and blocked since: the pane's own line, which Add points at.
   html = decode(pane({ draft: { text: secret, scope: "project" } }));
   const line = html.match(/<p id="([^"]+)" class="mcp-config-line is-warning">headers\.Authorization holds a secret/);
@@ -328,7 +330,9 @@ test("Settings › MCP opens the add pane from the sidebar, keeps the draft, and
   assert.match(decode(html), /<button type="button" aria-current="page" class="config-list-action-button">[\s\S]*?Add MCP<\/button>/);
   // The name first, under the paste box, with the note on where it came from; then the preview, which
   // leaves out what is not set: no working directory and no env names, rather than "None".
-  assert.match(text(html), /Server to add npx -y @acme\/lint-mcp Name Named lint after its address or command\. Preview Read as a command line Transport stdio Command npx -y @acme\/lint-mcp Add /);
+  const shown = text(html);
+  assert.match(shown, /Server to add npx -y @acme\/lint-mcp/);
+  assert.match(shown, /Name Named lint after its address or command\. Preview Read as a command line Transport stdio Command npx -y @acme\/lint-mcp Add /);
   assert.match(decode(html), /aria-label="Name"[^>]*value="lint"\/>/);
   // The added notice: the server and its file, the folder trusted with it, the test, and Sign in.
   const addedView = (props = {}) => renderToStaticMarkup(h(I18nProvider, null, h(McpConfigView, {

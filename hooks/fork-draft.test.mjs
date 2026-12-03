@@ -53,6 +53,7 @@ function fork(reply) {
     },
     setDraft: (key, draft) => calls.events.push(["draft", key, draft]),
     onSessionForked: (id) => calls.events.push(["switch", id]),
+    translate: (key) => key,
     addNotice: (notice) => calls.notices.push(notice),
     console: { error: () => {} },
   };
@@ -76,5 +77,8 @@ test("a failed fork writes no draft and reports the error", async () => {
   const { run, calls } = fork(() => { throw new Error("Entry not found"); });
   await run("entry-1", DRAFT);
   assert.deepEqual(calls.events, []);
-  assert.deepEqual(calls.notices, [{ type: "error", message: "Entry not found" }]);
+  assert.deepEqual(calls.notices, [
+    { type: "info", message: "chat.forkStarting" },
+    { type: "error", message: "Entry not found" },
+  ]);
 });

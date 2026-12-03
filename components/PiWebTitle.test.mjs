@@ -89,14 +89,15 @@ test("the brand's text sits in the chevron column and is never cut at the sideba
 
   // At the sidebar's minimum (its line off), beside New's + and the search
   // (36px cells each), "Pi Web" fits in its 15px code type (0.6em a
-  // character), and the versions in the 11px of data-fit 2.
+  // character), and the versions in the compact size of data-fit 2.
   assert.match(brand, /(?:^|\s)font-family: var\(--font-mono\);/);
   assert.match(brand, /(?:^|\s)font-size: 15px;/);
-  assert.match(css, /\.sidebar-header\[data-fit="2"\] \.sidebar-brand \{\s*font-size: 11px;\s*\}/);
+  const compact = rule('.sidebar-header[data-fit="2"] .sidebar-brand');
+  const font = Number(compact.match(/font-size: (\d+)px;/)[1]);
+  const padding = Number(compact.match(/padding-inline: (\d+)px;/)[1]);
   const room = SIDEBAR_MIN_WIDTH - 1 - 36 - 36;
   const box = (text, fontSize) => marginLeft + 2 * paddingLeft + text.length * 0.6 * fontSize;
   assert.ok(box(BRAND_TEXT, 15) <= room, "the brand at 15px");
   const versions = brandVersionText(packageJson.version, "0.99.999");
-  assert.ok(box(versions, 11) <= room, `${versions} at 11px`);
-  assert.ok(box(`${versions}0`, 11) <= room, "and a digit more");
+  assert.ok(marginLeft + 2 * padding + (versions.length + 1) * 0.6 * font <= room, "versions with a digit to spare");
 });
