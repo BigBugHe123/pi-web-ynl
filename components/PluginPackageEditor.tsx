@@ -1,20 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { isPluginLibrary, manifestObject as object, setPluginFile, type PluginManifest } from "@/lib/plugin-manifest";
 import { ConfigButton, ConfigDetailActions, ConfigDetailStack, ConfigField, ConfigSectionTitle } from "./SettingsUi";
 
 import { PluginFilePicker } from "./PluginFilePicker";
 
-export type PluginManifest = Record<string, unknown>;
-
-const resourceFields = ["extensions", "skills", "prompts", "themes", "image", "video"] as const;
+const resourceFields = ["skills", "prompts", "themes", "image", "video"] as const;
 const advancedFields = ["description", "main", "type", "license"] as const;
 const dependencyFields = ["dependencies", "optionalDependencies", "peerDependencies", "devDependencies"] as const;
-
-function object(value: unknown): PluginManifest {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as PluginManifest : {};
-}
 
 function text(value: unknown) {
   return typeof value === "string" ? value : "";
@@ -113,6 +108,7 @@ export function PluginPackageEditor({ initial, busy, canSave = true, allowUpload
   const invalidJson = parsedManifest === null;
   const manifest = parsedManifest ?? initial;
   const [file, setFile] = useState<File>();
+  const manifestFile = useRef<string>(undefined);
   const fileTooLarge = file !== undefined && file.size > 50 * 1024 * 1024;
   const pi = object(manifest.pi);
   const native = Array.isArray(pi.native) ? pi.native.map(object) : [];
@@ -129,26 +125,18 @@ export function PluginPackageEditor({ initial, busy, canSave = true, allowUpload
   return (
     <ConfigDetailStack>
       {allowUpload && (
-        <ConfigField label={t("plugins.nativeExecutable")}>
+        <ConfigField label={t("plugins.pluginFile")}>
           <PluginFilePicker
-            label={t("plugins.chooseExecutable")}
+            label={t("plugins.choosePluginFile")}
             emptyLabel={t("plugins.noFileSelected")}
             file={file}
-            disabled={busy}
+            disabled={locked}
             onChange={(next) => {
               setFile(next);
               if (!next || invalidJson || next.size > 50 * 1024 * 1024) return;
-              const previousCommand = file ? `./${file.name}` : null;
-              const replaceCommand = native.length === 1 && native[0]?.command === previousCommand;
-              if (native.length && !replaceCommand) return;
-              const name = next.name.replace(/\.exe$/i, "");
-              const keepName = manifest.name && manifest.name !== file?.name.replace(/\.exe$/i, "");
-              update({
-                ...manifest,
-                name: keepName ? manifest.name : name,
-                pi: { ...pi, native: [{ ...native[0], command: `./${next.name}` }] },
-              });
-          }} />
+              update(setPluginFile(manifest, next.name, manifestFile.current));
+              manifestFile.current = next.name;
+            }} />
           {fileTooLarge && <span role="alert" className="config-add-source-error">{t("plugins.zipTooLarge")}</span>}
         </ConfigField>
       )}
@@ -163,27 +151,32 @@ export function PluginPackageEditor({ initial, busy, canSave = true, allowUpload
             onChange={(event) => update(withField(manifest, field, event.target.value))} />
         </ConfigField>
       ))}
-      <ConfigSectionTitle>pi.native</ConfigSectionTitle>
-      {native.map((entry, index) => (
-        <ConfigDetailStack key={index}>
-          <ConfigField label="command">
-            <input className="mcp-add-input" aria-label={`pi.native[${index}].command`} value={text(entry.command)} disabled={locked}
-              placeholder="./pi-ext-example" onChange={(event) => updateNative(index, "command", event.target.value)} />
-          </ConfigField>
-          <StringRows label="args" values={stringList(entry.args)} busy={locked} onChange={(value) => updateNative(index, "args", value)} />
-          <StringMap label="env" value={entry.env} busy={locked} onChange={(value) => updateNative(index, "env", value)} />
+      <StringRows label="pi.extensions" values={stringList(pi.extensions)} busy={locked} onChange={(value) => updatePi("extensions", value)} />
+      {(!file || !isPluginLibrary(file.name) || native.length > 0) && (
+        <>
+          <ConfigSectionTitle>pi.native</ConfigSectionTitle>
+          {native.map((entry, index) => (
+            <ConfigDetailStack key={index}>
+              <ConfigField label="command">
+                <input className="mcp-add-input" aria-label={`pi.native[${index}].command`} value={text(entry.command)} disabled={locked}
+                  placeholder="./pi-ext-example" onChange={(event) => updateNative(index, "command", event.target.value)} />
+              </ConfigField>
+              <StringRows label="args" values={stringList(entry.args)} busy={locked} onChange={(value) => updateNative(index, "args", value)} />
+              <StringMap label="env" value={entry.env} busy={locked} onChange={(value) => updateNative(index, "env", value)} />
+              <ConfigDetailActions>
+                <ConfigButton size="small" disabled={locked} onClick={() => updatePi("native", native.filter((_, current) => current !== index))}>
+                  {t("i18n.remove")}
+                </ConfigButton>
+              </ConfigDetailActions>
+            </ConfigDetailStack>
+          ))}
           <ConfigDetailActions>
-            <ConfigButton size="small" disabled={locked} onClick={() => updatePi("native", native.filter((_, current) => current !== index))}>
-              {t("i18n.remove")}
+            <ConfigButton size="small" disabled={locked} onClick={() => updatePi("native", [...native, { command: "" }])}>
+              {t("plugins.addNative")}
             </ConfigButton>
           </ConfigDetailActions>
-        </ConfigDetailStack>
-      ))}
-      <ConfigDetailActions>
-        <ConfigButton size="small" disabled={locked} onClick={() => updatePi("native", [...native, { command: "" }])}>
-          {t("plugins.addNative")}
-        </ConfigButton>
-      </ConfigDetailActions>
+        </>
+      )}
       <details>
         <summary>{t("plugins.advancedManifest")}</summary>
         <ConfigDetailStack>

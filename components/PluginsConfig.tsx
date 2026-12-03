@@ -12,6 +12,7 @@ import type {
 } from "@/lib/api-types";
 import { useI18n } from "@/hooks/useI18n";
 import { shortenPath } from "@/lib/display-path";
+import type { PluginManifest } from "@/lib/plugin-manifest";
 import {
   getLastSettingsSelection,
   setLastSettingsSelection,
@@ -53,7 +54,7 @@ import {
 import { itemsToSwitch, projectTrustReloadKey } from "./settings-ui-helpers";
 
 import { PluginFilePicker } from "./PluginFilePicker";
-import { PluginPackageEditor, type PluginManifest } from "./PluginPackageEditor";
+import { PluginPackageEditor } from "./PluginPackageEditor";
 
 type PluginScope = PluginPackageInfo["scope"];
 
@@ -303,7 +304,7 @@ function AddPluginPanel({
         options={[
           { value: "source", label: t("plugins.fromSource"), disabled: busy },
           { value: "manual", label: t("plugins.manualConfig"), disabled: busy },
-          { value: "upload", label: t("plugins.uploadNative"), disabled: busy },
+          { value: "upload", label: t("plugins.uploadArchive"), disabled: busy },
         ]}
         onChange={(value) => {
           if (value === mode) return;
@@ -322,7 +323,7 @@ function AddPluginPanel({
         <ConfigAddSourceHeading title={t("i18n.addPlugin")} catalogs={[]} target={target} />
         {mode === "manual" ? (
           <PluginPackageEditor
-            initial={{ name: "", version: "0.1.0", pi: { native: [] } }}
+            initial={{ name: "", version: "0.1.0", pi: {} }}
             busy={busy}
             canSave={!scopeUnavailable}
             allowUpload
@@ -1036,7 +1037,7 @@ export function PluginsConfig({
 
   const saveLocalPackage = async (change:
     | { archive: File }
-    | { manifest: PluginManifest; executable: File }
+    | { manifest: PluginManifest; file: File }
     | { manifest: PluginManifest; original: PluginManifest; pkg: PluginPackageInfo }
     | { manifest: PluginManifest; original: PluginManifest; extension: PluginStandaloneExtensionInfo }
   ) => {
@@ -1052,11 +1053,11 @@ export function PluginsConfig({
         headers: { "Content-Type": /\.zip$/i.test(change.archive.name) ? "application/zip" : "application/gzip" },
         body: change.archive,
       };
-    } else if ("executable" in change) {
+    } else if ("file" in change) {
       endpoint += `?${new URLSearchParams({ cwd, scope })}`;
       const form = new FormData();
       form.append("manifest", JSON.stringify(change.manifest));
-      form.append("file", change.executable);
+      form.append("file", change.file);
       request = { method: "POST", headers: { "X-Pi-Upload": "1" }, body: form };
     } else {
       request = {
@@ -1243,7 +1244,7 @@ export function PluginsConfig({
                 onSourceChange={setInstallSource}
                 onScopeChange={setInstallScope}
                 onInstall={installPlugin}
-                onConfigure={(manifest, executable) => { if (executable) void saveLocalPackage({ manifest, executable }); }}
+                onConfigure={(manifest, file) => { if (file) void saveLocalPackage({ manifest, file }); }}
                 onUpload={(archive) => void saveLocalPackage({ archive })}
                 onModeChange={() => setActionError(null)}
               />
