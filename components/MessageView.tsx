@@ -1215,6 +1215,125 @@ function ToolClockTime({ clock }: { clock: ToolClock }) {
 // what it offers acts on the result the reader is looking at.
 // `notRun`: the message ended aborted or in an error, so pi ran none of its
 // calls and no result will come (pi-agent-core's agent loop).
+function SubagentTranscript({ runId }: { runId: string }) {
+  const { t } = useI18n();
+  const [entries, setEntries] = useState<string[]>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const url = `/api/v1/subagents/runs/${encodeURIComponent(runId)}/transcript`;
+
+  useEffect(() => {
+    if (!attempt) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error(String(response.status));
+        const transcript = await response.text();
+        setEntries(transcript.split(/\r?\n/).filter((line) => line.trim()));
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    })();
+    return () => controller.abort();
+  }, [attempt, url]);
+
+  return (
+    <details className="mt-1" onToggle={(event) => {
+      if (event.currentTarget.open && !attempt) setAttempt(1);
+    }}>
+      <summary className="cursor-pointer">{t("subagent.transcript")}</summary>
+      {failed ? (
+        <button type="button" className="mt-1 underline" onClick={() => {
+          setFailed(false);
+          setAttempt((previous) => previous + 1);
+        }}>{t("subagent.transcriptRetry")}</button>
+      ) : attempt > 0 && entries === undefined ? (
+        <div role="status">{t("sessionPanel.loading")}</div>
+      ) : entries && (
+        <div className="max-h-[32rem] space-y-2 overflow-auto">
+          {entries.map((line, index) => <SubagentTranscriptEntry key={index} line={line} />)}
+        </div>
+      )}
+    </details>
+  );
+}
+
+function SubagentTranscriptEntry({ line }: { line: string }) {
+  let entry;
+  try {
+    entry = JSON.parse(line);
+  } catch {
+    return <pre className="whitespace-pre-wrap break-all">{line}</pre>;
+  }
+  const message = entry?.message;
+  if (typeof message?.content === "string") {
+    return (
+      <details className="rounded border border-current/10 p-2">
+        <summary className="cursor-pointer font-semibold">{message.role}</summary>
+        <pre className="mt-1 whitespace-pre-wrap break-all font-mono">{message.content}</pre>
+      </details>
+    );
+  }
+  if (!Array.isArray(message?.content)) return null;
+  return (
+    <div className="rounded border border-current/10 p-2">
+      <div className="mb-1 font-semibold">{message.role}{message.toolName ? ` · ${message.toolName}` : ""}</div>
+      {message.content.map((block: { type: string; text?: string; thinking?: string; name?: string; arguments?: unknown }, index: number) => {
+        const text = block.type === "text" ? block.text
+          : block.type === "thinking" ? block.thinking
+          : block.type === "toolCall" ? `${block.name}\n${JSON.stringify(block.arguments, null, 2)}`
+          : JSON.stringify(block, null, 2);
+        return (
+          <div key={index} className="mb-1">
+            {block.type !== "text" && <div className="text-text-dim">{block.type}</div>}
+            <pre className="whitespace-pre-wrap break-all font-mono">{text}</pre>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function SubagentExecution({ details }: { details: unknown }) {
+  const { t } = useI18n();
+  const runs = (details as { runs?: unknown } | null)?.runs;
+  if (!Array.isArray(runs)) return null;
+  const execution = runs.flatMap((run) => {
+    if (typeof run?.id !== "string" || typeof run.agent !== "string" || !Array.isArray(run.tools)) return [];
+    const recordedTools: Array<{ name?: unknown; done?: unknown; isError?: unknown; summary?: unknown } | null> = run.tools;
+    const tools = recordedTools.flatMap((tool) => {
+      if (typeof tool?.name !== "string" || typeof tool.done !== "boolean") return [];
+      return [{ name: tool.name, done: tool.done, isError: tool.isError === true, summary: tool.summary }];
+    });
+    return [{ id: run.id, agent: run.agent, tools }];
+  });
+  if (execution.length === 0) return null;
+
+  return (
+    <details className="border-t border-current/10 px-2.5 py-1.5 text-text-muted">
+      <summary className="cursor-pointer">{t("subagent.execution")}</summary>
+      {execution.map(({ id, agent, tools }) => (
+        <div key={id} className="mt-2">
+          <div className="font-semibold">{agent} <span className="font-mono font-normal">{id}</span></div>
+          {tools.length > 0 && (
+            <ul className="mt-1 space-y-1">
+              {tools.map((tool, index) => (
+                <li key={index} className="flex items-start gap-1.5 break-all font-mono">
+                  <span aria-hidden="true">{tool.done ? (tool.isError ? "✗" : "✓") : "→"}</span>
+                  <span className="sr-only">{t(tool.done ? (tool.isError ? "subagent.toolFailed" : "subagent.toolCompleted") : "subagent.toolUnfinished")}</span>
+                  <span>{tool.name}{typeof tool.summary === "string" && tool.summary ? ` ${tool.summary}` : ""}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <SubagentTranscript runId={id} />
+        </div>
+      ))}
+    </details>
+  );
+}
+
 function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent, resultFooter }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; clock?: ToolClock; onOpenSubagent?: (sessionId: string, label: string) => void; resultFooter?: ReactNode }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(() => isToolCallExpanded(block.toolCallId));
@@ -1272,6 +1391,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
   const resultText = mcpLabel && joinedResultText !== null ? prettyMcpResultText(joinedResultText) : joinedResultText;
   const resultImages = getMessageImages(resultContent);
   const resultIsEmpty = resultText === null ? false : (resultText.trim() === "(no output)" || resultText.trim() === "");
+  const subagentRunning = block.toolName === "subagent" && clock !== undefined && "startedAt" in clock;
   const isError = (result?.isError ?? false)
     || (isApplyPatchToolName(block.toolName) && applyPatchResultHasFailures(result?.details));
   const subagent = result && isSubagentToolDetails(result.details) ? result.details : null;
@@ -1412,7 +1532,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
           isError={isError}
         />
       )}
-      {expanded && result && !patchFiles && !codemodeRunning && (
+      {(expanded || subagentRunning) && result && !patchFiles && !codemodeRunning && (
         resultDiff ? (
           <PairedDiffResult
             diff={resultDiff}
@@ -1425,6 +1545,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
           />
         )
       )}
+      {block.toolName === "subagent" && !subagentRunning && result && <SubagentExecution details={result.details} />}
       {expanded && result && resultFooter}
     </div>
   );

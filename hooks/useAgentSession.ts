@@ -2259,8 +2259,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const name = event.toolName as string;
         const partialResult = event.partialResult as Partial<ToolResultMessage> | undefined;
         const content = partialResult?.content;
-        // Live output for shells; for codemode, the calls its script has made so far.
-        if ((name === "bash" || name === "powershell" || name === CODEMODE_TOOL_NAME) && Array.isArray(content)) {
+        if (name === "subagent") {
+          // The Rust event stream can reconnect after the tool start was sent.
+          const receivedAt = performance.now();
+          setToolClocks((prev) => applyToolClockEvent(prev, { type: "tool_execution_start", toolCallId: id }, receivedAt));
+        }
+        // Keep live output for tools whose cards render intermediate results.
+        if ((name === "bash" || name === "powershell" || name === "subagent" || name === CODEMODE_TOOL_NAME) && Array.isArray(content)) {
           setActiveToolResults((prev) => {
             const next = new Map(prev);
             next.set(id, {
