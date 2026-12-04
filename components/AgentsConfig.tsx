@@ -658,7 +658,7 @@ export function AgentsConfig({
                   type="number"
                   name="maxConcurrent"
                   min={1}
-                  max={32}
+                  max={Math.max(32, globalSettings.maxConcurrent)}
                   required
                   defaultValue={globalSettings.maxConcurrent}
                   style={inputStyle}
