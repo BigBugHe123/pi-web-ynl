@@ -56,7 +56,6 @@ const EMPTY_PROFILE: EditableProfile = {
   mcp: "off",
   promptMode: "append",
   inheritContext: false,
-  runInBackground: false,
   enabled: true,
 };
 
@@ -93,6 +92,8 @@ function editableProfile(profile: SubagentProfile): EditableProfile {
     mcp: profile.mcp ?? "off",
     ...(profile.extensions !== undefined ? { extensions: [...profile.extensions] } : {}),
     promptMode: profile.promptMode,
+    ...(profile.disallowedTools ? { disallowedTools: [...profile.disallowedTools] } : {}),
+    ...(profile.exposure ? { exposure: profile.exposure } : {}),
     ...(profile.model ? { model: profile.model } : {}),
     ...(profile.thinking ? { thinking: profile.thinking } : {}),
     ...(profile.maxTurns ? { maxTurns: profile.maxTurns } : {}),
@@ -191,7 +192,8 @@ export function AgentsConfig({
   const [toggling, setToggling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [builtInEnabled, setBuiltInEnabled] = useState(false);
-  const [maxConcurrent, setMaxConcurrent] = useState(10);
+  const [maxConcurrent, setMaxConcurrent] = useState(4);
+  const [globalSettings, setGlobalSettings] = useState<SubagentSettingsResponse | null>(null);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
@@ -255,6 +257,7 @@ export function AgentsConfig({
         if (!response.ok || data.error || typeof data.enabled !== "boolean") {
           throw new Error(data.error ?? `HTTP ${response.status}`);
         }
+        setGlobalSettings(data as SubagentSettingsResponse);
         setBuiltInEnabled(data.enabled);
         if (typeof data.maxConcurrent === "number") setMaxConcurrent(data.maxConcurrent);
       } catch (cause) {
@@ -432,42 +435,28 @@ export function AgentsConfig({
     }
   };
 
-  const toggleBuiltInSubagents = async (enabled: boolean) => {
+  const saveSettings = async (patch: Partial<SubagentSettingsResponse>) => {
     setSettingsSaving(true);
     setSettingsError(null);
     try {
       const response = await fetch("/api/subagents/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled }),
+        body: JSON.stringify(patch),
       });
-      const data = await response.json() as Partial<SubagentSettingsResponse> & { error?: string };
-      if (!response.ok || data.error || typeof data.enabled !== "boolean") {
-        throw new Error(data.error ?? `HTTP ${response.status}`);
-      }
+      const data = await response.json() as SubagentSettingsResponse & { error?: string };
+      if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
+      setGlobalSettings(data);
       setBuiltInEnabled(data.enabled);
-      setReloadNeeded(Boolean(sessionId));
+      setMaxConcurrent(data.maxConcurrent);
+      if (patch.enabled !== undefined || patch.messaging !== undefined || patch.advertise !== undefined) {
+        setReloadNeeded(Boolean(sessionId));
+      }
     } catch (cause) {
+      setMaxConcurrent(globalSettings?.maxConcurrent ?? 4);
       setSettingsError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setSettingsSaving(false);
-    }
-  };
-
-  const updateMaxConcurrent = async (value: number) => {
-    setMaxConcurrent(value);
-    setSettingsError(null);
-    try {
-      const response = await fetch("/api/subagents/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ maxConcurrent: value }),
-      });
-      const data = await response.json() as Partial<SubagentSettingsResponse> & { error?: string };
-      if (!response.ok || data.error || typeof data.maxConcurrent !== "number") throw new Error(data.error ?? `HTTP ${response.status}`);
-      setMaxConcurrent(data.maxConcurrent);
-    } catch (cause) {
-      setSettingsError(cause instanceof Error ? cause.message : String(cause));
     }
   };
 
@@ -510,18 +499,71 @@ export function AgentsConfig({
               value={maxConcurrent}
               disabled={settingsLoading || settingsSaving}
               onChange={(event) => setMaxConcurrent(Number(event.target.value))}
-              onBlur={() => void updateMaxConcurrent(maxConcurrent)}
+              onBlur={() => { if (maxConcurrent !== globalSettings?.maxConcurrent) void saveSettings({ maxConcurrent }); }}
             />
           </label>
           <ConfigSwitch
             checked={builtInEnabled}
-            disabled={settingsLoading || reloading}
+            disabled={settingsLoading || settingsSaving || reloading}
             loading={settingsSaving}
             label={t("agents.builtInTitle")}
-            onChange={(enabled) => void toggleBuiltInSubagents(enabled)}
+            onChange={(enabled) => void saveSettings({ enabled })}
           />
         </div>
       </div>
+      {globalSettings && (
+        <details style={{ margin: "0 12px 12px" }}>
+          <summary>{t("agents.globalSettings")}</summary>
+          <form onSubmit={(event) => {
+            event.preventDefault();
+            const values = new FormData(event.currentTarget);
+            let extraArgs: unknown;
+            try {
+              extraArgs = JSON.parse(String(values.get("extraArgs") || "[]"));
+              if (!Array.isArray(extraArgs) || !extraArgs.every((value) => typeof value === "string")) {
+                throw new Error();
+              }
+            } catch {
+              setSettingsError(t("agents.invalidExtraArgs"));
+              return;
+            }
+            const next = {
+              messaging: values.has("messaging"),
+              asyncByDefault: values.has("asyncByDefault"),
+              widget: values.has("widget"),
+              advertise: values.has("advertise"),
+              maxTasks: Number(values.get("maxTasks")),
+              maxRecentRuns: Number(values.get("maxRecentRuns")),
+              piBin: String(values.get("piBin") ?? "").trim() || null,
+              extraArgs: extraArgs as string[],
+            };
+            const patch = Object.fromEntries(Object.entries(next).filter(([key, value]) =>
+              JSON.stringify(value) !== JSON.stringify(globalSettings[key as keyof typeof next]),
+            ));
+            if (Object.keys(patch).length) void saveSettings(patch);
+          }}>
+            <fieldset disabled={settingsSaving} style={{ display: "grid", gap: 10, border: 0, margin: 0, padding: "12px 0" }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+                {(["messaging", "asyncByDefault", "widget", "advertise"] as const).map((key) => (
+                  <label key={key}><input type="checkbox" name={key} defaultChecked={globalSettings[key]} /> {t(`agents.${key}`)}</label>
+                ))}
+              </div>
+              {(["maxTasks", "maxRecentRuns"] as const).map((key) => (
+                <Field key={key} label={t(`agents.${key}`)}>
+                  <input key={globalSettings[key]} aria-label={t(`agents.${key}`)} type="number" name={key} min={1} max={4294967295} required defaultValue={globalSettings[key]} style={inputStyle} />
+                </Field>
+              ))}
+              <Field label={t("agents.piBin")}>
+                <input aria-label={t("agents.piBin")} name="piBin" defaultValue={globalSettings.piBin ?? ""} style={inputStyle} />
+              </Field>
+              <Field label={t("agents.extraArgs")}>
+                <textarea aria-label={t("agents.extraArgs")} name="extraArgs" defaultValue={JSON.stringify(globalSettings.extraArgs ?? [])} style={inputStyle} />
+              </Field>
+              <ConfigButton type="submit">{t("agents.save")}</ConfigButton>
+            </fieldset>
+          </form>
+        </details>
+      )}
       <ConfigSplitView>
         <ConfigSidebar>
           <ConfigSidebarList>
@@ -619,6 +661,22 @@ export function AgentsConfig({
                     <textarea className="agents-system-prompt" aria-label={t("agents.prompt")} value={draft.systemPrompt} disabled={disabled} onChange={(event) => update("systemPrompt", event.target.value)} style={{ ...controlStyle, height: 195, minHeight: 195, maxHeight: "60vh", padding: 9, overflow: "auto", resize: disabled ? "none" : "vertical", lineHeight: 1.5 }} />
                   </Field>
 
+                  <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 12 }}>
+                    <Field label={t("agents.promptMode")}>
+                      <select aria-label={t("agents.promptMode")} value={draft.promptMode} disabled={disabled} onChange={(event) => update("promptMode", event.target.value === "replace" ? "replace" : "append")} style={controlStyle}>
+                        <option value="append">{t("agents.promptAppend")}</option>
+                        <option value="replace">{t("agents.promptReplace")}</option>
+                      </select>
+                    </Field>
+                    <Field label={t("agents.exposure")}>
+                      <select aria-label={t("agents.exposure")} value={draft.exposure ?? ""} disabled={disabled} onChange={(event) => update("exposure", (event.target.value || undefined) as EditableProfile["exposure"])} style={controlStyle}>
+                        <option value="">{t("agents.inheritSetting")}</option>
+                        <option value="direct">{t("agents.exposureDirect")}</option>
+                        <option value="deferred">{t("agents.exposureDeferred")}</option>
+                      </select>
+                    </Field>
+                  </div>
+
                   <Field label={t("agents.tools")}>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 16px" }}>
                       {/* `powershell` gets a switch only when the profile names it, so it can be turned off. */}
@@ -628,6 +686,10 @@ export function AgentsConfig({
                     </div>
                   </Field>
 
+                  <Field label={t("agents.disallowedTools")}>
+                    <input key={selectedKey ?? mode} aria-label={t("agents.disallowedTools")} defaultValue={draft.disallowedTools?.join(", ") ?? ""} disabled={disabled} onChange={(event) => update("disallowedTools", [...new Set(event.target.value.split(/[,，]/).map((name) => name.trim()).filter(Boolean))])} style={controlStyle} />
+                  </Field>
+
                   <Field label={t("agents.resources")}>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 20px" }}>
                       <Toggle label={t("agents.loadSkills")} disabled={disabled} checked={draft.loadSkills} onChange={(checked) => update("loadSkills", checked)} />
@@ -635,21 +697,25 @@ export function AgentsConfig({
                       {/* A chat-only child cannot start with MCP on; the switch still turns it off. */}
                       <Toggle label={t("agents.mcp")} disabled={disabled || (chatOnlyDraft && draft.mcp !== "on")} checked={draft.mcp === "on"} onChange={(checked) => update("mcp", checked ? "on" : "off")} />
                     </div>
-                    {/* `skills:` and `extensions:` lists are edited in the profile file; show what they load. */}
-                    {draft.loadSkills && draft.skills !== undefined && (
-                      <span style={{ color: "var(--text-dim)", fontSize: 11, lineHeight: 1.4, overflowWrap: "anywhere" }}>
-                        {draft.skills.length > 0
-                          ? t("agents.skillsOnly", { skills: draft.skills.join(", ") })
-                          : t("agents.skillsNone")}
-                      </span>
-                    )}
-                    {draft.loadExtensions && draft.extensions !== undefined && (
-                      <span style={{ color: "var(--text-dim)", fontSize: 11, lineHeight: 1.4, overflowWrap: "anywhere" }}>
-                        {draft.extensions.length > 0
-                          ? t("agents.extensionsOnly", { extensions: draft.extensions.join(", ") })
-                          : t("agents.extensionsNone")}
-                      </span>
-                    )}
+                    {([
+                      ["skills", draft.loadSkills, "agents.skillSelection", "agents.allSkills"],
+                      ["extensions", draft.loadExtensions, "agents.extensionSelection", "agents.allExtensions"],
+                    ] as const).map(([field, enabled, label, placeholder]) => enabled && (
+                      <label key={field} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                        <span>{t(label)}</span>
+                        <input
+                          key={selectedKey ?? mode}
+                          defaultValue={draft[field]?.join(", ") ?? ""}
+                          disabled={disabled}
+                          onChange={(event) => {
+                            const names = event.target.value.split(/[,，]/).map((name) => name.trim()).filter(Boolean);
+                            update(field, names.length ? [...new Set(names)] : undefined);
+                          }}
+                          placeholder={t(placeholder)}
+                          style={controlStyle}
+                        />
+                      </label>
+                    ))}
                     {!disabled && chatOnlyDraft ? (
                       <span style={{ color: "var(--text-dim)", fontSize: 11, lineHeight: 1.4 }}>
                         {t("agents.mcpChatOnly")}
@@ -712,7 +778,13 @@ export function AgentsConfig({
 
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "10px 20px" }}>
                     <Toggle label={t("agents.inheritContext")} disabled={disabled} checked={draft.inheritContext} onChange={(checked) => update("inheritContext", checked)} />
-                    <Toggle label={t("agents.background")} disabled={disabled} checked={draft.runInBackground} onChange={(checked) => update("runInBackground", checked)} />
+                    <Field label={t("agents.background")}>
+                      <select aria-label={t("agents.background")} value={draft.runInBackground?.toString() ?? ""} disabled={disabled} onChange={(event) => update("runInBackground", event.target.value === "" ? undefined : event.target.value === "true")} style={controlStyle}>
+                        <option value="">{t("agents.inheritSetting")}</option>
+                        <option value="true">{t("agents.backgroundOn")}</option>
+                        <option value="false">{t("agents.backgroundOff")}</option>
+                      </select>
+                    </Field>
                   </div>
                 </ConfigDetailStack>
               )}

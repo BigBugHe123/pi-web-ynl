@@ -28,7 +28,7 @@ export interface SubagentProfile {
   disallowedTools?: string[];
   exposure?: "direct" | "deferred";
   inheritContext: boolean;
-  runInBackground: boolean;
+  runInBackground?: boolean;
   color?: string;
   isolation?: "worktree" | "off";
   persistSession?: boolean;
@@ -46,6 +46,14 @@ export interface SubagentProfilesResponse {
 export interface SubagentSettingsResponse {
   enabled: boolean;
   maxConcurrent: number;
+  messaging: boolean;
+  asyncByDefault: boolean;
+  widget: boolean;
+  advertise: boolean;
+  maxTasks: number;
+  maxRecentRuns: number;
+  piBin: string | null;
+  extraArgs: string[];
 }
 
 export interface SubagentToolDetails {
