@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type CSSProperties } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
-import type { ProjectTrustStatus, SubagentProfile, SubagentProfilesResponse, SubagentScope, SubagentSettingsResponse, SubagentWritableScope } from "@/lib/api-types";
+import type { ProjectTrustStatus, SubagentProfile, SubagentProfileResources, SubagentProfilesResponse, SubagentResourceChoice, SubagentScope, SubagentSettingsResponse, SubagentWritableScope } from "@/lib/api-types";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { displayPathWithin, shortenPath } from "@/lib/display-path";
 import type { ModelsData } from "@/lib/models-cache";
@@ -155,8 +155,96 @@ function Toggle({ checked, disabled, label, onChange }: { checked: boolean; disa
   return (
     <label style={{ display: "flex", alignItems: "center", gap: 7, color: disabled ? "var(--text-dim)" : "var(--text-muted)", fontSize: 12, cursor: disabled ? "default" : "pointer" }}>
       <input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
-      {label}
+      <span>{label}</span>
     </label>
+  );
+}
+
+function DeniedTools({ allowed, denied, disabled, onChange }: {
+  allowed: string[];
+  denied: string[];
+  disabled: boolean;
+  onChange: (names: string[]) => void;
+}) {
+  const { t } = useI18n();
+  const [custom, setCustom] = useState("");
+  const label = t("agents.disallowedTools");
+  const options = [...new Set([
+    ...TOOL_OPTIONS,
+    "powershell",
+    ...allowed.filter((tool) => !["*", "all", "none"].includes(tool)),
+    ...denied,
+  ])];
+  const customName = custom.trim();
+  const canAdd = Boolean(customName) && !/[,，]/.test(customName) && !denied.includes(customName);
+  return (
+    <Field label={label}>
+      <div role="group" aria-label={label} className="agents-checkbox-options">
+        {options.map((tool) => (
+          <Toggle key={tool} label={tool} disabled={disabled} checked={denied.includes(tool)}
+            onChange={(checked) => onChange(checked ? [...denied, tool] : denied.filter((name) => name !== tool))} />
+        ))}
+      </div>
+      {!disabled && (
+        <form className="agents-custom-tool" onSubmit={(event) => {
+          event.preventDefault();
+          if (canAdd) {
+            onChange([...denied, customName]);
+            setCustom("");
+          }
+        }}>
+          <input aria-label={t("agents.customTool")} placeholder={t("agents.customTool")} value={custom}
+            onChange={(event) => setCustom(event.target.value)} style={inputStyle} />
+          <ConfigButton type="submit" size="small" disabled={!canAdd}>
+            {t("agents.addCustomTool")}
+          </ConfigButton>
+        </form>
+      )}
+    </Field>
+  );
+}
+
+function ResourceSelection({ field, selection, choices, disabled, loading, error, onChange }: {
+  field: "skills" | "extensions";
+  selection: string[] | undefined;
+  choices: SubagentResourceChoice[];
+  disabled: boolean;
+  loading: boolean;
+  error?: string;
+  onChange: (names: string[] | undefined) => void;
+}) {
+  const { t } = useI18n();
+  const label = t(field === "skills" ? "agents.skillSelection" : "agents.extensionSelection");
+  const allLabel = t(field === "skills" ? "agents.allSkills" : "agents.allExtensions");
+  const selected = selection ?? [];
+  const knownNames = new Set(choices.flatMap(({ name, aliases }) => [name, ...(aliases ?? [])]));
+  const savedOnly = selected.filter((name) => !knownNames.has(name));
+  return (
+    <div role="group" aria-label={label} className="agents-resource-selection">
+      <Toggle label={allLabel} disabled={disabled} checked={selection === undefined}
+        onChange={(checked) => onChange(checked ? undefined : [])} />
+      {selection !== undefined && (
+        <>
+          <div className="agents-checkbox-options">
+            {choices.map(({ name, label, aliases = [] }) => {
+              const matches = (value: string) => value === name || aliases.includes(value);
+              const displayName = choices.some((choice) => choice.name !== name && choice.label === label) ? name : label;
+              return <Toggle key={name} label={displayName} disabled={disabled} checked={selected.some(matches)}
+                onChange={(checked) => onChange(checked ? [...selected, name] : selected.filter((value) => !matches(value)))} />;
+            })}
+            {savedOnly.map((name) => (
+              <Toggle key={name} label={name} disabled={disabled} checked
+                onChange={() => onChange(selected.filter((value) => value !== name))} />
+            ))}
+          </div>
+          {loading && <span role="status" className="agents-resource-hint">{t("agents.resourcesLoading")}</span>}
+          {error && <span role="alert" className="agents-resource-hint">{error}</span>}
+          {!disabled && !loading && !error && choices.length === 0 && savedOnly.length === 0 && (
+            <span className="agents-resource-hint">{t("agents.resourcesEmpty")}</span>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -173,15 +261,17 @@ export function AgentsConfig({
   onClose: () => void;
   onReloaded?: () => void;
   embedded?: boolean;
-  /** The page's trust status for `cwd`; a new decision loads the model list again. */
+  /** The page's trust status for `cwd` affects available models and resources. */
   trust?: ProjectTrustStatus | null;
 }) {
   const isMobile = useIsMobile();
   const { t } = useI18n();
+  const concurrencyDescriptionId = useId();
   const [profiles, setProfiles] = useState<SubagentProfile[]>([]);
   const [modelOptions, setModelOptions] = useState<ModelsData["modelList"]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const [resourceResult, setResourceResult] = useState<{ key: string; data?: SubagentProfileResources; error?: string }>();
   const [selectedKey, setSelectedKey] = useState<string | null>(() => getLastSettingsSelection("agents", cwd));
   const [draft, setDraft] = useState<EditableProfile>(EMPTY_PROFILE);
   const [mode, setMode] = useState<EditorMode>("view");
@@ -192,7 +282,6 @@ export function AgentsConfig({
   const [toggling, setToggling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [builtInEnabled, setBuiltInEnabled] = useState(false);
-  const [maxConcurrent, setMaxConcurrent] = useState(4);
   const [globalSettings, setGlobalSettings] = useState<SubagentSettingsResponse | null>(null);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [settingsSaving, setSettingsSaving] = useState(false);
@@ -259,7 +348,6 @@ export function AgentsConfig({
         }
         setGlobalSettings(data as SubagentSettingsResponse);
         setBuiltInEnabled(data.enabled);
-        if (typeof data.maxConcurrent === "number") setMaxConcurrent(data.maxConcurrent);
       } catch (cause) {
         if (controller.signal.aborted) return;
         setSettingsError(cause instanceof Error ? cause.message : String(cause));
@@ -300,6 +388,33 @@ export function AgentsConfig({
     })();
     return () => controller.abort();
   }, [cwd, trustKey]);
+
+  const needsResourceChoices = mode !== "view" && (
+    (draft.loadSkills && draft.skills !== undefined) || (draft.loadExtensions && draft.extensions !== undefined)
+  );
+  const resourceKey = JSON.stringify([cwd, targetScope, trustKey]);
+  useEffect(() => {
+    if (!needsResourceChoices) return;
+    const controller = new AbortController();
+    setResourceResult(undefined);
+    void (async () => {
+      try {
+        const query = new URLSearchParams({ cwd, resourceScope: targetScope });
+        const response = await fetch(`/api/subagents/profiles?${query}`, { signal: controller.signal });
+        const data = await response.json() as SubagentProfileResources & { error?: string };
+        if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
+        if (!Array.isArray(data.skills) || !Array.isArray(data.extensions)) {
+          throw new Error(t("agents.resourcesUnavailable"));
+        }
+        if (!controller.signal.aborted) setResourceResult({ key: resourceKey, data });
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        setResourceResult({ key: resourceKey, error: cause instanceof Error ? cause.message : String(cause) });
+      }
+    })();
+    return () => controller.abort();
+  }, [cwd, needsResourceChoices, resourceKey, t, targetScope]);
+  const resourceChoices = needsResourceChoices && resourceResult?.key === resourceKey ? resourceResult : undefined;
 
   const selectProfile = (profile: SubagentProfile) => {
     setSelectedKey(profileKey(profile));
@@ -448,12 +563,10 @@ export function AgentsConfig({
       if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
       setGlobalSettings(data);
       setBuiltInEnabled(data.enabled);
-      setMaxConcurrent(data.maxConcurrent);
       if (patch.enabled !== undefined || patch.messaging !== undefined || patch.advertise !== undefined) {
         setReloadNeeded(Boolean(sessionId));
       }
     } catch (cause) {
-      setMaxConcurrent(globalSettings?.maxConcurrent ?? 4);
       setSettingsError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setSettingsSaving(false);
@@ -489,19 +602,6 @@ export function AgentsConfig({
               {reloading ? t("agents.reloading") : t("agents.reloadSession")}
             </ConfigButton>
           )}
-          <label className="agents-concurrency-control" title={t("agents.maxConcurrentDescription")}>
-            <span>{t("agents.maxConcurrent")}</span>
-            <input
-              aria-label={t("agents.maxConcurrent")}
-              type="number"
-              min={1}
-              max={32}
-              value={maxConcurrent}
-              disabled={settingsLoading || settingsSaving}
-              onChange={(event) => setMaxConcurrent(Number(event.target.value))}
-              onBlur={() => { if (maxConcurrent !== globalSettings?.maxConcurrent) void saveSettings({ maxConcurrent }); }}
-            />
-          </label>
           <ConfigSwitch
             checked={builtInEnabled}
             disabled={settingsLoading || settingsSaving || reloading}
@@ -512,8 +612,9 @@ export function AgentsConfig({
         </div>
       </div>
       {globalSettings && (
-        <details style={{ margin: "0 12px 12px" }}>
+        <details className="agents-global-settings">
           <summary>{t("agents.globalSettings")}</summary>
+          <p className="agents-resource-hint">{t("agents.globalSettingsDescription")}</p>
           <form onSubmit={(event) => {
             event.preventDefault();
             const values = new FormData(event.currentTarget);
@@ -532,6 +633,7 @@ export function AgentsConfig({
               asyncByDefault: values.has("asyncByDefault"),
               widget: values.has("widget"),
               advertise: values.has("advertise"),
+              maxConcurrent: Number(values.get("maxConcurrent")),
               maxTasks: Number(values.get("maxTasks")),
               maxRecentRuns: Number(values.get("maxRecentRuns")),
               piBin: String(values.get("piBin") ?? "").trim() || null,
@@ -548,6 +650,21 @@ export function AgentsConfig({
                   <label key={key}><input type="checkbox" name={key} defaultChecked={globalSettings[key]} /> {t(`agents.${key}`)}</label>
                 ))}
               </div>
+              <Field label={t("agents.maxConcurrent")}>
+                <input
+                  key={globalSettings.maxConcurrent}
+                  aria-label={t("agents.maxConcurrent")}
+                  aria-describedby={concurrencyDescriptionId}
+                  type="number"
+                  name="maxConcurrent"
+                  min={1}
+                  max={32}
+                  required
+                  defaultValue={globalSettings.maxConcurrent}
+                  style={inputStyle}
+                />
+                <span id={concurrencyDescriptionId} className="agents-resource-hint">{t("agents.maxConcurrentDescription")}</span>
+              </Field>
               {(["maxTasks", "maxRecentRuns"] as const).map((key) => (
                 <Field key={key} label={t(`agents.${key}`)}>
                   <input key={globalSettings[key]} aria-label={t(`agents.${key}`)} type="number" name={key} min={1} max={4294967295} required defaultValue={globalSettings[key]} style={inputStyle} />
@@ -686,9 +803,8 @@ export function AgentsConfig({
                     </div>
                   </Field>
 
-                  <Field label={t("agents.disallowedTools")}>
-                    <input key={selectedKey ?? mode} aria-label={t("agents.disallowedTools")} defaultValue={draft.disallowedTools?.join(", ") ?? ""} disabled={disabled} onChange={(event) => update("disallowedTools", [...new Set(event.target.value.split(/[,，]/).map((name) => name.trim()).filter(Boolean))])} style={controlStyle} />
-                  </Field>
+                  <DeniedTools key={selectedKey ?? mode} allowed={draft.tools} denied={draft.disallowedTools ?? []}
+                    disabled={disabled} onChange={(names) => update("disallowedTools", names)} />
 
                   <Field label={t("agents.resources")}>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 20px" }}>
@@ -697,25 +813,18 @@ export function AgentsConfig({
                       {/* A chat-only child cannot start with MCP on; the switch still turns it off. */}
                       <Toggle label={t("agents.mcp")} disabled={disabled || (chatOnlyDraft && draft.mcp !== "on")} checked={draft.mcp === "on"} onChange={(checked) => update("mcp", checked ? "on" : "off")} />
                     </div>
-                    {([
-                      ["skills", draft.loadSkills, "agents.skillSelection", "agents.allSkills"],
-                      ["extensions", draft.loadExtensions, "agents.extensionSelection", "agents.allExtensions"],
-                    ] as const).map(([field, enabled, label, placeholder]) => enabled && (
-                      <label key={field} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                        <span>{t(label)}</span>
-                        <input
-                          key={selectedKey ?? mode}
-                          defaultValue={draft[field]?.join(", ") ?? ""}
-                          disabled={disabled}
-                          onChange={(event) => {
-                            const names = event.target.value.split(/[,，]/).map((name) => name.trim()).filter(Boolean);
-                            update(field, names.length ? [...new Set(names)] : undefined);
-                          }}
-                          placeholder={t(placeholder)}
-                          style={controlStyle}
-                        />
-                      </label>
-                    ))}
+                    {draft.loadSkills && (
+                      <ResourceSelection field="skills" selection={draft.skills}
+                        choices={resourceChoices?.data?.skills.map((name) => ({ name, label: name })) ?? []}
+                        disabled={disabled} loading={needsResourceChoices && !resourceChoices} error={resourceChoices?.error}
+                        onChange={(names) => update("skills", names)} />
+                    )}
+                    {draft.loadExtensions && (
+                      <ResourceSelection field="extensions" selection={draft.extensions}
+                        choices={resourceChoices?.data?.extensions ?? []}
+                        disabled={disabled} loading={needsResourceChoices && !resourceChoices} error={resourceChoices?.error}
+                        onChange={(names) => update("extensions", names)} />
+                    )}
                     {!disabled && chatOnlyDraft ? (
                       <span style={{ color: "var(--text-dim)", fontSize: 11, lineHeight: 1.4 }}>
                         {t("agents.mcpChatOnly")}

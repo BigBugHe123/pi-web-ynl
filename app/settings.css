@@ -588,32 +588,51 @@
   color: #d97706;
 }
 
+.agents-global-settings {
+  margin: 0 12px 12px;
+}
+
+.agents-global-settings > summary {
+  cursor: pointer;
+}
+
+.agents-custom-tool,
+.agents-checkbox-options {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.agents-checkbox-options {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.agents-custom-tool {
+  gap: 8px;
+}
+
+.agents-custom-tool > input {
+  max-width: 260px;
+}
+
+.agents-resource-selection {
+  display: grid;
+  gap: 6px;
+  padding: 6px 0;
+}
+
+.agents-resource-hint {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 .agents-feature-actions {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   gap: 10px;
-}
-
-.agents-concurrency-control {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--text-muted);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.agents-concurrency-control input {
-  width: 52px;
-  height: 28px;
-  padding: 0 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  text-align: center;
 }
 
 .config-sidebar-message {
@@ -2261,7 +2280,7 @@
 
   /* A section's settings above its list (Models' enabledModels, Sub-agents'
      switch) belong to the list level, not to each row's detail. */
-  .settings-section-host[data-phone-level="detail"] :is(.enabled-models-banner, .agents-feature-setting) {
+  .settings-section-host[data-phone-level="detail"] :is(.enabled-models-banner, .agents-feature-setting, .agents-global-settings) {
     display: none;
   }
 }

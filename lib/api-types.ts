@@ -43,6 +43,17 @@ export interface SubagentProfilesResponse {
   profiles: SubagentProfile[];
 }
 
+export interface SubagentResourceChoice {
+  name: string;
+  label: string;
+  aliases?: string[];
+}
+
+export interface SubagentProfileResources {
+  skills: string[];
+  extensions: SubagentResourceChoice[];
+}
+
 export interface SubagentSettingsResponse {
   enabled: boolean;
   maxConcurrent: number;
